@@ -62,7 +62,8 @@ class ObjectivesViewModel(
 
     private val scope get() = viewModelScope
 
-    private val _uiState = MutableStateFlow(ObjectivesUiState())
+    // Shows the "Enable fake time and progress" switch and the Reset button (Start / Verify then ignore the conditions).
+    private val _uiState = MutableStateFlow(ObjectivesUiState(showDebugControls = true))
     val uiState: StateFlow<ObjectivesUiState> = _uiState.asStateFlow()
 
     /** Index to auto-scroll to after state update */

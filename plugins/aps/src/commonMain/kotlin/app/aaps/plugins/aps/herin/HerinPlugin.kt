@@ -1,0 +1,382 @@
+package app.aaps.plugins.aps.herin
+
+import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.GV
+import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.TE
+import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.data.time.T
+import app.aaps.core.data.ue.Action
+import app.aaps.core.data.ue.Sources
+import app.aaps.core.data.ue.ValueWithUnit
+import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.NotificationAction
+import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.plugin.ActivePlugin
+import app.aaps.core.interfaces.plugin.PluginBase
+import app.aaps.core.interfaces.plugin.PluginBaseWithPreferences
+import app.aaps.core.interfaces.plugin.PluginDescription
+import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.interfaces.pump.DetailedBolusInfo
+import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.interfaces.resources.TextResolver
+import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.core.objects.extensions.round
+import app.aaps.core.objects.extensions.target
+import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import dev.zacsweers.metro.binding
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import dev.zacsweers.metro.IntKey as MetroIntKey
+
+/**
+ * Hérin: an extra correction dose, on top of the base APS algorithm, calculated every N minutes
+ * (20 by default, set in the Hérin settings).
+ *
+ * It is a general plugin, so its on/off switch is the one every plugin has in the configuration menu
+ * (Config Builder). It does not read or change the base algorithm, the loop's IOB limit or its SMB limits;
+ * its own safety rules are in [HerinCalculator]. The safety against piling up is the total IOB, taken off G:
+ * H = max(0, G - IOB).
+ *
+ * Cycle: a first cycle runs as soon as the plugin starts and there is fresh data, then one every N minutes.
+ * The counter lives in memory only. After a restart nothing is lost: the IOB is read again, so Hérin knows what
+ * is already active. A cycle that finds no usable data (glucose missing or too old) is not used up and is
+ * tried again with the next value.
+ *
+ * Loop mode: closed loop delivers by itself; AAPS open loop (the user validates) delivers only after the
+ * user accepts the notification, within 10 minutes, and never more than the validated dose; every other mode
+ * (loop disabled, LGS, suspended, disconnected) delivers nothing.
+ *
+ * Besides what the formula decides, the delivery still needs a pump able to take a bolus: initialized, not
+ * suspended, the running mode not paused, and no other bolus in the queue. When another action blocks it
+ * (bolus in the queue, pump not ready), it is tried again one minute later, at most [MAX_RETRIES] more times
+ * (about 3 minutes); after that it is dropped. The dose is calculated again each time (with the same rules, the
+ * current IOB and glucose), so it always matches what is active at that moment.
+ */
+@ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
+@MetroIntKey(250)
+@SingleIn(AppScope::class)
+@Inject
+class HerinPlugin(
+    aapsLogger: AAPSLogger,
+    override val rh: TextResolver,
+    notificationManager: NotificationManager,
+    preferences: Preferences,
+    private val persistenceLayer: PersistenceLayer,
+    private val profileFunction: ProfileFunction,
+    private val activePlugin: ActivePlugin,
+    private val commandQueue: CommandQueue,
+    private val loop: Loop,
+    private val iobCobCalculator: IobCobCalculator,
+    private val uel: UserEntryLogger,
+    private val dateUtil: DateUtil
+) : PluginBaseWithPreferences(
+    pluginDescription = PluginDescription()
+        .mainType(PluginType.GENERAL)
+        .pluginName(TextRef.Literal("Hérin"))
+        .description(TextRef.Literal("Correction supplémentaire à intervalle réglable, en plus de l'algorithme de base")),
+    ownPreferences = HerinStringKey.entries,
+    aapsLogger = aapsLogger,
+    rh = rh,
+    preferences = preferences,
+    notificationManager = notificationManager
+) {
+
+    override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
+        key = "herin_settings",
+        title = TextRef.Literal("Hérin"),
+        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency),
+        icon = pluginDescription.icon
+    )
+
+    private var cycleJob: Job? = null
+    private var bgJob: Job? = null
+
+    // The timer loop and the new-glucose trigger both call tick(); one at a time, or a cycle could run twice.
+    private val tickMutex = Mutex()
+
+    /** Epoch ms of the last cycle that used up its turn. 0 = none yet: the next tick runs a cycle. Memory only. */
+    @kotlin.concurrent.Volatile
+    internal var cycleStart: Long = 0L
+
+    @kotlin.concurrent.Volatile
+    var lastReason: String = ""
+        private set
+
+    /** A delivery is waiting for a free pump. The dose is calculated again at each try. */
+    private var pending = false
+    private var pendingCap = Double.MAX_VALUE
+    private var retriesDone = 0
+    private var proposalTime = 0L
+    private var nextRetryAt = 0L
+
+    override suspend fun onStart() {
+        super.onStart()
+        cycleStart = 0L
+        clearPending()
+        cycleJob?.cancel()
+        // Doze can hold back the timer below. A new glucose value wakes the app anyway, so it also checks the
+        // clock: the cycle then runs with fresh data instead of being late with stale data.
+        bgJob?.cancel()
+        bgJob = persistenceLayer.observeChanges(GV::class)
+            .onEach {
+                try {
+                    tick()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    aapsLogger.error(LTag.APS, "Herin tick on new glucose failed", e)
+                }
+            }
+            .launchIn(pluginScope)
+        cycleJob = pluginScope.launch {
+            while (isActive) {
+                delay(TICK_MS)
+                try {
+                    tick()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    aapsLogger.error(LTag.APS, "Herin tick failed", e)
+                }
+            }
+        }
+    }
+
+    override suspend fun onStop() {
+        cycleJob?.cancel()
+        cycleJob = null
+        bgJob?.cancel()
+        bgJob = null
+        super.onStop()
+    }
+
+    internal suspend fun tick() = tickMutex.withLock { tickLocked() }
+
+    private suspend fun tickLocked() {
+        val now = dateUtil.now()
+        // The clock went back: restart the count instead of waiting for it to catch up.
+        if (now < cycleStart) {
+            cycleStart = now
+            clearPending()
+            return
+        }
+        // A delivery is waiting for a free pump: retry it when its minute is up. The cycle count is not touched.
+        if (pending) {
+            if (now >= nextRetryAt) retryPending(now)
+            return
+        }
+        if (cycleStart != 0L && now - cycleStart < HerinFrequency.ms(preferences.get(HerinStringKey.Frequency))) return
+        // The turn is used up only when the cycle could really be evaluated (fresh data there).
+        val plan = plan(now)
+        if (plan.usedUp) cycleStart = now
+        val units = plan.units
+        if (units <= 0.0) return
+        when (val runningMode = loop.runningMode()) {
+            // Closed loop: delivered automatically.
+            RM.Mode.CLOSED_LOOP -> startDelivery(units, plan.glucose, Double.MAX_VALUE, now)
+            // AAPS "open loop" = the user validates each dose: delivered only after the user accepts.
+            RM.Mode.OPEN_LOOP   -> propose(units, now)
+            // Loop disabled, closed loop LGS (only reduces insulin), suspended, disconnected...: nothing.
+            else                -> skip("Mode ${runningMode.name} : Hérin ne délivre qu'en boucle fermée, ou après validation en boucle ouverte AAPS")
+        }
+    }
+
+    private class Plan(val units: Double, val glucose: Double, val usedUp: Boolean)
+
+    /** Total IOB as AAPS shows it: bolus + basal. Can be negative; the formula counts it as 0 then. */
+    private suspend fun totalIob(): Double =
+        iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob
+
+    /**
+     * The whole calculation, with the data of this moment: glucose, trend, history, target, ISF and IOB.
+     * [Plan.units] is already rounded down to the pump step; 0.0 means nothing to deliver now.
+     */
+    private suspend fun plan(now: Long): Plan {
+        val last = persistenceLayer.getLastGlucoseValue()
+        val profile = profileFunction.getProfile()
+        if (last == null || profile == null) {
+            skip("Glycémie ou profil absent")
+            return Plan(0.0, 0.0, usedUp = false)
+        }
+        val mode = HerinMode.fromId(preferences.get(HerinStringKey.DMode))
+        val history = persistenceLayer
+            .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
+            .map { HerinGlucose(it.timestamp, it.value) }
+        val tempTarget = persistenceLayer.getTemporaryTargetActiveAt(now)
+        val target = tempTarget?.target() ?: profile.getTargetMgdl()
+
+        val result = HerinCalculator.compute(
+            now = now,
+            glucose = HerinGlucose(last.timestamp, last.value),
+            trend = last.trendArrow,
+            history = history,
+            targetMgdl = target,
+            isfMgdl = profile.getIsfMgdl("Herin"),
+            iobUnits = totalIob(),
+            mode = mode
+        )
+        val used = !result.dataIssue
+        if (!result.deliver) {
+            skip(result.reason)
+            return Plan(0.0, last.value, used)
+        }
+        val pump = activePlugin.activePump
+        val units = HerinCalculator.roundDown(result.units, pump.bolusStepSize(result.units))
+        if (units <= 0.0) {
+            skip("H inférieur au pas de la pompe (${result.reason})")
+            return Plan(0.0, last.value, used)
+        }
+        if (pump.isSuspended()) {
+            skip("Pompe suspendue")
+            return Plan(0.0, last.value, used)
+        }
+        lastReason = "[${mode.id}] ${result.reason}"
+        return Plan(units, last.value, used)
+    }
+
+    private fun allowsDelivery(mode: RM.Mode) = mode == RM.Mode.CLOSED_LOOP || mode == RM.Mode.OPEN_LOOP
+
+    /**
+     * Delivers [units]. [cap] is the dose the user validated in open loop (a later try never gives more);
+     * Double.MAX_VALUE in closed loop. A busy pump keeps the delivery waiting; the dose is then calculated
+     * again at each try.
+     */
+    private suspend fun startDelivery(units: Double, glucose: Double, cap: Double, now: Long) {
+        if (deliver(units, glucose) == Outcome.BLOCKED) {
+            pending = true
+            pendingCap = cap
+            retriesDone = 0
+            nextRetryAt = now + RETRY_DELAY_MS
+            skip("Pompe occupée : nouvel essai dans 1 minute (dose recalculée à ce moment)")
+        } else clearPending()
+    }
+
+    /** Open loop: ask the user. The proposal is valid [PROPOSAL_VALID_MIN] minutes; the dose is calculated again when accepted. */
+    private fun propose(units: Double, now: Long) {
+        proposalTime = now
+        val proposal = now
+        notificationManager.post(
+            id = NotificationId.HERIN_CONFIRM,
+            text = "Hérin propose $units U. Valider pour délivrer (la dose est recalculée à la validation, jamais plus que $units U).",
+            validMinutes = PROPOSAL_VALID_MIN,
+            actions = listOf(NotificationAction(TextRef.Literal("Valider")) { onAccepted(proposal, units) })
+        )
+        skip("Boucle ouverte : $units U proposées, en attente de validation")
+    }
+
+    private fun onAccepted(proposal: Long, units: Double) {
+        pluginScope.launch {
+            tickMutex.withLock {
+                val now = dateUtil.now()
+                when {
+                    proposal != proposalTime                      -> skip("Proposition remplacée ou déjà traitée")
+                    now - proposal > PROPOSAL_VALID_MIN * 60_000L -> skip("Proposition expirée (plus de $PROPOSAL_VALID_MIN min)")
+                    !allowsDelivery(loop.runningMode())           -> skip("Mode changé : pas de délivrance")
+                    activePlugin.activePump.isSuspended()         -> skip("Pompe suspendue")
+                    else                                          -> {
+                        proposalTime = 0L
+                        notificationManager.dismiss(NotificationId.HERIN_CONFIRM)
+                        // Calculated again with the data of now; never more than the validated dose.
+                        val plan = plan(now)
+                        val given = minOf(plan.units, units)
+                        if (given <= 0.0) skip("Après validation : plus rien à délivrer après recalcul")
+                        else startDelivery(given, plan.glucose, units, now)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun retryPending(now: Long) {
+        retriesDone++
+        val pump = activePlugin.activePump
+        if (!allowsDelivery(loop.runningMode()) || pump.isSuspended()) {
+            skip("Essai $retriesDone : pompe suspendue ou mode sans délivrance, abandon")
+            clearPending()
+            return
+        }
+        // Calculated again with the data of now, never above what was validated.
+        val plan = plan(now)
+        val units = minOf(plan.units, pendingCap)
+        if (units <= 0.0) {
+            skip("Essai $retriesDone : plus rien à délivrer après recalcul")
+            clearPending()
+            return
+        }
+        if (deliver(units, plan.glucose) != Outcome.BLOCKED) {
+            clearPending()
+            return
+        }
+        if (retriesDone >= MAX_RETRIES) {
+            skip("Abandon après $MAX_RETRIES nouveaux essais : $units U non délivrées")
+            clearPending()
+        } else {
+            nextRetryAt = now + RETRY_DELAY_MS
+            skip("Essai $retriesDone/$MAX_RETRIES : pompe toujours occupée, nouvel essai dans 1 minute")
+        }
+    }
+
+    private enum class Outcome { DONE, BLOCKED }
+
+    /** BLOCKED only when the dose was certainly not sent because of another action (busy or not ready). */
+    private suspend fun deliver(units: Double, glucose: Double): Outcome {
+        val pump = activePlugin.activePump
+        if (!pump.isInitialized() || commandQueue.bolusInQueue()) return Outcome.BLOCKED
+        val info = DetailedBolusInfo().apply {
+            insulin = units
+            bolusType = BS.Type.NORMAL
+            eventType = TE.Type.CORRECTION_BOLUS
+            notes = "Hérin"
+            mgdlGlucose = glucose
+        }
+        uel.log(action = Action.BOLUS, source = Sources.Loop, note = "Hérin", value = ValueWithUnit.Insulin(units))
+        val enact = commandQueue.bolus(info)
+        lastReason = "Hérin ${units}U success=${enact.success} enacted=${enact.enacted} ($lastReason)"
+        aapsLogger.debug(LTag.APS, lastReason)
+        // Refused by the queue before anything was sent (a bolus or SMB got in first): same as busy.
+        return if (!enact.success && !enact.enacted) Outcome.BLOCKED else Outcome.DONE
+    }
+
+    private fun clearPending() {
+        pending = false
+        pendingCap = Double.MAX_VALUE
+        proposalTime = 0L
+        retriesDone = 0
+        nextRetryAt = 0L
+    }
+
+    private fun skip(reason: String) {
+        val text = "Hérin : aucune délivrance - $reason"
+        if (text == lastReason) return // a cycle waiting for data comes back every few seconds: log it once
+        lastReason = text
+        aapsLogger.debug(LTag.APS, lastReason)
+    }
+
+    private companion object {
+
+        const val TICK_MS = 15_000L
+        const val RETRY_DELAY_MS = 60_000L
+        const val MAX_RETRIES = 3
+        const val PROPOSAL_VALID_MIN = 10
+    }
+}

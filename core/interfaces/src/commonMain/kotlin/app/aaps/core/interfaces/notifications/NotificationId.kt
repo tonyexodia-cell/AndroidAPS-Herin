@@ -147,6 +147,7 @@ enum class NotificationId(
     CARBS_REQUIRED(NORMAL, LOOP),
     SMB_FALLBACK(NORMAL, LOOP),
     DYN_ISF_FALLBACK(NORMAL, LOOP),
+    HERIN_CONFIRM(IMPORTANT, LOOP),
 
     // Sync — Nightscout
     OLD_NS(IMPORTANT, SYNC),

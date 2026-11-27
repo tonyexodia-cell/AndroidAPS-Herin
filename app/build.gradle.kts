@@ -182,6 +182,16 @@ android {
         }
     }
 
+    buildTypes {
+        // Test version of Herin: installs next to the normal AAPS (other application id, other name),
+        // so it never updates or replaces the AAPS used for real. Only the debug build type is affected.
+        named("debug") {
+            applicationIdSuffix = ".herin"
+            versionNameSuffix = "-herin"
+            resValue("string", "app_name", "AAPS Herin")
+        }
+    }
+
     useLibrary("org.apache.http.legacy")
 
     buildFeatures {
