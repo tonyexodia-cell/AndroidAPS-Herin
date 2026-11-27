@@ -63,13 +63,13 @@ object HerinFrequency {
  *  - glucose and trend older than 10 minutes, or missing: no delivery, nothing is estimated
  *  - current glucose below [MIN_BG_MGDL]: no delivery
  *  - trend: falling slowly (↘) G / 2; falling fast (↓, ⇊) G = 0; every other trend G x 1
- *  - the total IOB (bolus + basal, from AAPS, never counted below 0) is taken off G: Hérin only delivers
- *    what is still missing, so it can never pile up on insulin that is already active
+ *  - Hérin's own IOB (the boluses it delivered, never counted below 0) is taken off G: Hérin only delivers what
+ *    is still missing, so it can never pile up on its own insulin. The IOB of the base algorithm is not read
  *
  * A = base AAPS algorithm (not touched). B = now. C = B + 3 h.
  * D = median of the glucose values closest to C (±10 min), one per period, in the mode chosen in the settings:
  * the last 30 days, or the same weekday over the last 8 weeks. Too few values: D is 0, nothing is delivered.
- * E = max(0, D - target). F = 1 / ISF. G = F * E (trend rule). H = max(0, G - IOB).
+ * E = max(0, D - target). F = 1 / ISF. G = F * E (trend rule). H = max(0, G - IOB-H).
  */
 object HerinCalculator {
 
@@ -122,7 +122,7 @@ object HerinCalculator {
      * @param trend the trend of that same reading
      * @param targetMgdl target, or the temporary target when one is active
      * @param isfMgdl insulin sensitivity in mg/dL per unit
-     * @param iobUnits total IOB (bolus + basal) in units. A negative value is counted as 0.
+     * @param iobUnits Hérin's own IOB in units (its boluses only). A negative value is counted as 0.
      */
     fun compute(
         now: Long,
@@ -151,8 +151,8 @@ object HerinCalculator {
         }
         val iob = max(0.0, iobUnits)
         val h = max(0.0, g - iob)
-        val why = if (g > 0.0 && h == 0.0) " (l'IA couvre déjà G)" else ""
-        return HerinResult(h, "D=$d E=$e G=$g IA=$iob H=$h tendance=${trend.text}$why", d, e, g, iob)
+        val why = if (g > 0.0 && h == 0.0) " (l'IA de Hérin couvre déjà G)" else ""
+        return HerinResult(h, "D=$d E=$e G=$g IA-H=$iob H=$h tendance=${trend.text}$why", d, e, g, iob)
     }
 
     /** Rounds down to the pump step. Never rounds up: a value under one step gives 0. */

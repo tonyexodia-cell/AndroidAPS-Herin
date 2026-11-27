@@ -26,6 +26,7 @@ import app.aaps.core.interfaces.concurrent.aapsIoDispatcher
 import app.aaps.core.interfaces.concurrent.withLock
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.db.ProcessedTbrEbData
+import app.aaps.core.interfaces.iob.HerinBolusLedger
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -342,7 +343,8 @@ class IobCobCalculatorPlugin(
 
     private suspend fun calculateFromTreatmentsAndTemps(time: Long, lastAutosensResult: AutosensResult, exerciseMode: Boolean, halfBasalExerciseTarget: Int, isTempTarget: Boolean): IobTotal {
         val now = dateUtil.now()
-        val bolusIob = calculateIobFromBolusToTime(time).round()
+        // The base algorithm does not see the boluses Hérin delivered (Hérin has its own IOB).
+        val bolusIob = calculateIobFromBolusToTime(time, excludeHerin = true).round()
         val basalIob = getCalculationToTimeTempBasals(time, lastAutosensResult, exerciseMode, halfBasalExerciseTarget, isTempTarget).round()
         // OpenAPSSMB only
         // Add expected zero temp basal for next 240 minutes
@@ -561,6 +563,18 @@ class IobCobCalculatorPlugin(
     override suspend fun calculateIobFromBolus(): IobTotal = calculateIobFromBolusToTime(dateUtil.now())
 
     /**
+     * Ids of the boluses that the Hérin plugin delivered. Only while Hérin is switched on: with Hérin off, every
+     * bolus counts for the base algorithm, which is the safe side.
+     */
+    private fun herinBolusIds(boluses: List<BS>): Set<Long> =
+        activePlugin.getSpecificPluginsListByInterface(HerinBolusLedger::class)
+            .filter { it.isEnabled() }
+            .filterIsInstance<HerinBolusLedger>()
+            .flatMap { it.herinBoluses(boluses) }
+            .map { it.id }
+            .toSet()
+
+    /**
      * Calculate IobTotal from boluses and extended to provided timestamp.
      * NOTE: Only isValid == true boluses are included
      * NOTE: if faking by TBR by extended boluses is enabled, extended boluses are not included
@@ -569,15 +583,16 @@ class IobCobCalculatorPlugin(
      * @param toTime timestamp in milliseconds
      * @return calculated iob
      */
-    private suspend fun calculateIobFromBolusToTime(toTime: Long): IobTotal {
+    private suspend fun calculateIobFromBolusToTime(toTime: Long, excludeHerin: Boolean = false): IobTotal {
         val total = IobTotal(toTime)
         val divisor = preferences.get(DoubleKey.ApsAmaBolusSnoozeDivisor)
         devAssert(divisor > 0)
 
         val boluses = persistenceLayer.getBolusesFromTime(toTime - range(), true)
+        val herinIds = if (excludeHerin) herinBolusIds(boluses) else emptySet()
 
         boluses.forEach { t ->
-            if (t.isValid && t.timestamp < toTime) {
+            if (t.isValid && t.timestamp < toTime && t.id !in herinIds) {
                 val tIOB = t.iobCalc(toTime)
                 total.iob += tIOB.iobContrib
                 total.activity += tIOB.activityContrib

@@ -1,6 +1,7 @@
 package app.aaps.plugins.aps.herin
 
 import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.iobCalc
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TE
@@ -11,7 +12,7 @@ import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ue.ValueWithUnit
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
-import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.interfaces.iob.HerinBolusLedger
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -29,7 +30,6 @@ import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
-import app.aaps.core.objects.extensions.round
 import app.aaps.core.objects.extensions.target
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import dev.zacsweers.metro.AppScope
@@ -54,8 +54,10 @@ import dev.zacsweers.metro.IntKey as MetroIntKey
  *
  * It is a general plugin, so its on/off switch is the one every plugin has in the configuration menu
  * (Config Builder). It does not read or change the base algorithm, the loop's IOB limit or its SMB limits;
- * its own safety rules are in [HerinCalculator]. The safety against piling up is the total IOB, taken off G:
- * H = max(0, G - IOB).
+ * its own safety rules are in [HerinCalculator]. The safety against piling up is Hérin's own IOB (the boluses it
+ * delivered, with the normal insulin curve), taken off G: H = max(0, G - IOB-H). The base algorithm does not see
+ * those boluses: the IOB it reads leaves them out (see [HerinBolusLedger]). Every other insulin (manual boluses,
+ * SMB, basal changes) stays in the IOB of the base algorithm and does not count for Hérin.
  *
  * Cycle: a first cycle runs as soon as the plugin starts and there is fresh data, then one every N minutes.
  * The counter lives in memory only. After a restart nothing is lost: the IOB is read again, so Hérin knows what
@@ -86,10 +88,9 @@ class HerinPlugin(
     private val activePlugin: ActivePlugin,
     private val commandQueue: CommandQueue,
     private val loop: Loop,
-    private val iobCobCalculator: IobCobCalculator,
     private val uel: UserEntryLogger,
     private val dateUtil: DateUtil
-) : PluginBaseWithPreferences(
+) : HerinBolusLedger, PluginBaseWithPreferences(
     pluginDescription = PluginDescription()
         .mainType(PluginType.GENERAL)
         .pluginName(TextRef.Literal("Hérin"))
@@ -203,9 +204,35 @@ class HerinPlugin(
 
     private class Plan(val units: Double, val glucose: Double, val usedUp: Boolean)
 
-    /** Total IOB as AAPS shows it: bolus + basal. Can be negative; the formula counts it as 0 then. */
-    private suspend fun totalIob(): Double =
-        iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob
+    /**
+     * Hérin's own IOB: only the boluses it delivered, each with the insulin curve and duration of its profile,
+     * exactly as AAPS calculates the IOB of a bolus. Manual boluses, SMB and basal are not in it.
+     */
+    private suspend fun herinIob(now: Long, diaHours: Double): Double {
+        val boluses = persistenceLayer.getBolusesFromTime(now - (diaHours * 3_600_000.0).toLong(), true)
+        return herinBoluses(boluses).sumOf { it.iobCalc(now).iobContrib }
+    }
+
+    /** [HerinBolusLedger]: used by the IOB calculator for the base algorithm, and by [herinIob]. */
+    override fun herinBoluses(boluses: List<BS>): List<BS> {
+        val entries = HerinLedger.parse(preferences.get(HerinStringKey.Ledger))
+        if (entries.isEmpty()) return emptyList()
+        val candidates = boluses
+            .filter { it.isValid && it.type == BS.Type.NORMAL }
+            .map { HerinCandidate(it.id, it.timestamp, it.amount) }
+        val ids = HerinLedger.matchIds(entries, candidates)
+        return boluses.filter { it.id in ids }
+    }
+
+    private fun recordDelivery(time: Long, units: Double) {
+        val entries = HerinLedger.prune(HerinLedger.parse(preferences.get(HerinStringKey.Ledger)), time) + HerinEntry(time, units)
+        preferences.put(HerinStringKey.Ledger, HerinLedger.format(entries))
+    }
+
+    private fun forgetDelivery(time: Long, units: Double) {
+        val entries = HerinLedger.parse(preferences.get(HerinStringKey.Ledger)).filterNot { it.time == time && it.units == units }
+        preferences.put(HerinStringKey.Ledger, HerinLedger.format(entries))
+    }
 
     /**
      * The whole calculation, with the data of this moment: glucose, trend, history, target, ISF and IOB.
@@ -232,7 +259,7 @@ class HerinPlugin(
             history = history,
             targetMgdl = target,
             isfMgdl = profile.getIsfMgdl("Herin"),
-            iobUnits = totalIob(),
+            iobUnits = herinIob(now, profile.iCfg.dia),
             mode = mode
         )
         val used = !result.dataIssue
@@ -350,7 +377,11 @@ class HerinPlugin(
             mgdlGlucose = glucose
         }
         uel.log(action = Action.BOLUS, source = Sources.Loop, note = "Hérin", value = ValueWithUnit.Insulin(units))
+        // Written down BEFORE sending: the pump driver stores the bolus while it is still being delivered.
+        val sentAt = dateUtil.now()
+        recordDelivery(sentAt, units)
         val enact = commandQueue.bolus(info)
+        if (!enact.success && !enact.enacted) forgetDelivery(sentAt, units)
         lastReason = "Hérin ${units}U success=${enact.success} enacted=${enact.enacted} ($lastReason)"
         aapsLogger.debug(LTag.APS, lastReason)
         // Refused by the queue before anything was sent (a bolus or SMB got in first): same as busy.
