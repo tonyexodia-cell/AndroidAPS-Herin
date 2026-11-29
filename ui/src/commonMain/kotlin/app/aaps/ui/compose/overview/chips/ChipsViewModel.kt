@@ -7,7 +7,9 @@ import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.iob.HerinBolusLedger
 import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.overview.SensitivityOverview
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.resources.TextResolver
@@ -40,7 +42,8 @@ class ChipsViewModel(
     private val sensitivityOverview: SensitivityOverview,
     private val rh: TextResolver,
     private val decimalFormatter: DecimalFormatter,
-    private val rxBus: RxBus
+    private val rxBus: RxBus,
+    private val activePlugin: ActivePlugin
 ) : ViewModel() {
 
     @AssistedFactory
@@ -127,12 +130,28 @@ class ChipsViewModel(
             val bolusIob = iobCobCalculator.calculateIobFromBolus().round()
             val basalIob = iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round()
             val total = bolusIob.iob + basalIob.basaliob
-            val message = listOf(
-                CoreUiStrings.bolus_iob_label to bolusIob.iob,
-                CoreUiStrings.treatments_wizard_basaliob_label to basalIob.basaliob,
-                CoreUiStrings.iob to total
-            ).joinToString("\n") { (label, insulin) ->
-                rh.gs(InterfacesStrings.confirmation_line, rh.gs(label), rh.gs(InterfacesStrings.format_insulin_units, insulin))
+            // Display only. Nothing here is read by the loop or by Hérin.
+            val herin = activePlugin.getSpecificPluginsListByInterface(HerinBolusLedger::class)
+                .filter { it.isEnabled() }
+                .filterIsInstance<HerinBolusLedger>()
+                .firstOrNull()
+            fun line(label: String, insulin: Double) =
+                rh.gs(InterfacesStrings.confirmation_line, label, rh.gs(InterfacesStrings.format_insulin_units, insulin))
+            val message = if (herin == null) {
+                listOf(
+                    CoreUiStrings.bolus_iob_label to bolusIob.iob,
+                    CoreUiStrings.treatments_wizard_basaliob_label to basalIob.basaliob,
+                    CoreUiStrings.iob to total
+                ).joinToString("\n") { (label, insulin) -> line(rh.gs(label), insulin) }
+            } else {
+                val herinIob = herin.herinIob()
+                listOf(
+                    line("IA openAPS SMB", total - herinIob),
+                    line("IA Hérin", herinIob),
+                    line(rh.gs(CoreUiStrings.bolus_iob_label), bolusIob.iob),
+                    line(rh.gs(CoreUiStrings.treatments_wizard_basaliob_label), basalIob.basaliob),
+                    line("IA total", total)
+                ).joinToString("\n")
             }
             rxBus.send(
                 EventShowDialog.Ok(

@@ -13,4 +13,7 @@ interface HerinBolusLedger {
 
     /** The boluses of [boluses] that Hérin delivered. Empty when Hérin has nothing recorded. */
     fun herinBoluses(boluses: List<BS>): List<BS>
+
+    /** Hérin's own IOB (only its boluses) now, in units. Display only. */
+    suspend fun herinIob(): Double
 }

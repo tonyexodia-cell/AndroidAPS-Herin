@@ -5,6 +5,7 @@ import app.aaps.core.data.model.iobCalc
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TE
+import app.aaps.core.data.model.TT
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.time.T
 import app.aaps.core.data.ue.Action
@@ -28,6 +29,7 @@ import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.extensions.target
@@ -46,6 +48,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
 import dev.zacsweers.metro.IntKey as MetroIntKey
 
 /**
@@ -67,6 +71,13 @@ import dev.zacsweers.metro.IntKey as MetroIntKey
  * Loop mode: closed loop delivers by itself; AAPS open loop (the user validates) delivers only after the
  * user accepts the notification, within 10 minutes, and never more than the validated dose; every other mode
  * (loop disabled, LGS, suspended, disconnected) delivers nothing.
+ *
+ * Hypo prevention (own switch in the Hérin settings, off by default): every N minutes it looks, at the hour C
+ * (now + N h, 3 by default: setting), for the hypos (under 80 mg/dL) of the past (see [HerinHypo]) and, when it finds enough, holds a
+ * temporary target for 3 hours. It never delivers insulin. A temporary target of the user has priority: Hérin
+ * takes over when it ends, for the time left. Hérin recognises its own target by its start time, so it never
+ * cancels one of the user's. To cancel Hérin's target, switch the prevention off: while it is on, a cancelled
+ * target is put back.
  *
  * Besides what the formula decides, the delivery still needs a pump able to take a bolus: initialized, not
  * suspended, the running mode not paused, and no other bolus in the queue. When another action blocks it
@@ -95,7 +106,10 @@ class HerinPlugin(
         .mainType(PluginType.GENERAL)
         .pluginName(TextRef.Literal("Hérin"))
         .description(TextRef.Literal("Correction supplémentaire à intervalle réglable, en plus de l'algorithme de base")),
-    ownPreferences = HerinStringKey.entries,
+    ownPreferences = buildList<NonPreferenceKey> {
+        addAll(HerinStringKey.entries)
+        addAll(HerinBooleanKey.entries)
+    },
     aapsLogger = aapsLogger,
     rh = rh,
     preferences = preferences,
@@ -105,7 +119,7 @@ class HerinPlugin(
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "herin_settings",
         title = TextRef.Literal("Hérin"),
-        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency),
+        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoFrequency, HerinStringKey.HypoMinValues, HerinBooleanKey.BolusBeeps),
         icon = pluginDescription.icon
     )
 
@@ -123,6 +137,10 @@ class HerinPlugin(
     var lastReason: String = ""
         private set
 
+    /** Epoch ms of the last hypo search. 0 = none yet: the next tick searches. Memory only. */
+    @kotlin.concurrent.Volatile
+    private var hypoLast: Long = 0L
+
     /** A delivery is waiting for a free pump. The dose is calculated again at each try. */
     private var pending = false
     private var pendingCap = Double.MAX_VALUE
@@ -133,6 +151,7 @@ class HerinPlugin(
     override suspend fun onStart() {
         super.onStart()
         cycleStart = 0L
+        hypoLast = 0L
         clearPending()
         cycleJob?.cancel()
         // Doze can hold back the timer below. A new glucose value wakes the app anyway, so it also checks the
@@ -171,7 +190,105 @@ class HerinPlugin(
         super.onStop()
     }
 
-    internal suspend fun tick() = tickMutex.withLock { tickLocked() }
+    internal suspend fun tick() = tickMutex.withLock {
+        // The hypo prevention is independent of the dose: a failure in one must not stop the other.
+        hypoTick()
+        tickLocked()
+    }
+
+    // ---- Hypo prevention: a temporary target held for 3 hours before an hour where hypos already happened ----
+
+    private suspend fun hypoTick() {
+        try {
+            hypoTickLocked()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "Herin hypo prevention failed", e)
+        }
+    }
+
+    private fun saveWindow(window: HerinHypoWindow?) = preferences.put(HerinStringKey.HypoState, HerinHypo.format(window))
+
+    private suspend fun hypoTickLocked() {
+        val now = dateUtil.now()
+        var window = HerinHypo.parse(preferences.get(HerinStringKey.HypoState))
+        if (!preferences.get(HerinBooleanKey.HypoPrevention)) {
+            // Switched off: Hérin takes back its own target, never one of the user's.
+            if (window != null) {
+                val active = persistenceLayer.getTemporaryTargetActiveAt(now)
+                if (active != null && active.timestamp == window.ownTimestamp)
+                    persistenceLayer.cancelCurrentTemporaryTargetIfAny(now, Action.CANCEL_TT, Sources.Loop, "Hérin : prévention des hypos désactivée", listOf())
+                saveWindow(null)
+            }
+            hypoLast = 0L
+            return
+        }
+        val interval = HerinFrequency.hypoMs(preferences.get(HerinStringKey.HypoFrequency))
+        if (hypoLast == 0L || now < hypoLast || now - hypoLast >= interval) {
+            val profile = profileFunction.getProfile()
+            // No profile yet (start of the app): the search is not used up, it comes again at the next tick.
+            if (profile != null) {
+                hypoLast = now
+                window = searchHypos(now, profile.getTargetMgdl(), window, interval)
+            }
+        }
+        maintainHypoTarget(now, window)
+    }
+
+    /** Looks for the hypos at C and returns the window to hold: the running one, a new one, or the same as before. */
+    private suspend fun searchHypos(now: Long, profileTarget: Double, window: HerinHypoWindow?, interval: Long): HerinHypoWindow? {
+        val mode = HerinMode.fromId(preferences.get(HerinStringKey.DMode))
+        val history = persistenceLayer
+            .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
+            .map { HerinGlucose(it.timestamp, it.value) }
+        val minValues = HerinHypo.minValues(preferences.get(HerinStringKey.HypoMinValues))
+        val horizon = HerinHorizon.hours(preferences.get(HerinStringKey.Horizon))
+        val found = HerinHypo.compute(now, history, profileTarget, mode, minValues, horizonHours = horizon)
+        if (found == null) {
+            aapsLogger.debug(LTag.APS, "Hérin prévention hypos : moins de $minValues hypo(s) à l'heure C, rien à faire")
+            return window
+        }
+        val running = window != null && window.end - now > 2 * interval
+        // The same target is already held for long enough: nothing to replace.
+        if (window != null && running && abs(window.x - found.x) < HerinHypo.SAME_TARGET_TOLERANCE) return window
+        val fresh = HerinHypoWindow(end = now + T.hours(horizon.toLong()).msecs(), x = found.x, ownTimestamp = if (running) (window?.ownTimestamp ?: 0L) else 0L)
+        saveWindow(fresh)
+        aapsLogger.debug(
+            LTag.APS,
+            "Hérin prévention hypos : ${found.count} hypos, Z=${found.z} Y=${found.y} X=${found.x} cible temporaire de 3 h (mode ${mode.id})"
+        )
+        return fresh
+    }
+
+    /** Makes the temporary target match the window. A target of the user always has priority. */
+    private suspend fun maintainHypoTarget(now: Long, window: HerinHypoWindow?) {
+        if (window == null) return
+        if (window.end - now < HerinHypo.MIN_TARGET_MS) {
+            saveWindow(null)
+            return
+        }
+        val active = persistenceLayer.getTemporaryTargetActiveAt(now)
+        val own = active != null && active.timestamp == window.ownTimestamp
+        // The user's target (or any other) runs: Hérin takes over when it ends, from this same check.
+        if (active != null && !own) return
+        if (own && active != null && abs(active.lowTarget - window.x) < 0.5 && active.timestamp + active.duration >= window.end - HerinHypo.MIN_TARGET_MS) return
+        val duration = window.end - now
+        val tt = TT(timestamp = now, reason = TT.Reason.HYPOGLYCEMIA, highTarget = window.x, lowTarget = window.x, duration = duration)
+        persistenceLayer.insertAndCancelCurrentTemporaryTarget(
+            temporaryTarget = tt,
+            action = Action.TT,
+            source = Sources.Loop,
+            note = "Hérin : prévention des hypos",
+            listValues = listOf(
+                ValueWithUnit.TETTReason(TT.Reason.HYPOGLYCEMIA),
+                ValueWithUnit.Mgdl(window.x),
+                ValueWithUnit.Minute(duration.milliseconds.inWholeMinutes.toInt())
+            )
+        )
+        saveWindow(window.copy(ownTimestamp = now))
+        aapsLogger.debug(LTag.APS, "Hérin prévention hypos : cible temporaire ${window.x} mg/dL pour ${duration.milliseconds.inWholeMinutes} min")
+    }
 
     private suspend fun tickLocked() {
         val now = dateUtil.now()
@@ -212,6 +329,8 @@ class HerinPlugin(
         val boluses = persistenceLayer.getBolusesFromTime(now - (diaHours * 3_600_000.0).toLong(), true)
         return herinBoluses(boluses).sumOf { it.iobCalc(now).iobContrib }
     }
+
+    override suspend fun herinIob(): Double = herinIob(dateUtil.now(), 12.0)
 
     /** [HerinBolusLedger]: used by the IOB calculator for the base algorithm, and by [herinIob]. */
     override fun herinBoluses(boluses: List<BS>): List<BS> {
@@ -260,7 +379,9 @@ class HerinPlugin(
             targetMgdl = target,
             isfMgdl = profile.getIsfMgdl("Herin"),
             iobUnits = herinIob(now, profile.iCfg.dia),
-            mode = mode
+            mode = mode,
+            minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
+            horizonHours = HerinHorizon.hours(preferences.get(HerinStringKey.Horizon))
         )
         val used = !result.dataIssue
         if (!result.deliver) {
@@ -375,6 +496,7 @@ class HerinPlugin(
             eventType = TE.Type.CORRECTION_BOLUS
             notes = "Hérin"
             mgdlGlucose = glucose
+            silent = !preferences.get(HerinBooleanKey.BolusBeeps)
         }
         uel.log(action = Action.BOLUS, source = Sources.Loop, note = "Hérin", value = ValueWithUnit.Insulin(units))
         // Written down BEFORE sending: the pump driver stores the bolus while it is still being delivered.

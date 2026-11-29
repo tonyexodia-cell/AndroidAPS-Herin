@@ -31,6 +31,7 @@ class DetailedBolusInfoCopyTest {
         mgdlGlucose = 123.0
         glucoseType = TE.MeterType.FINGER
         bolusType = BS.Type.SMB
+        silent = true
         carbsDuration = 3_600_000L
         eCarbs = ECarbs(grams = 35, timestamp = 1_700_003_600_000L, durationHours = 3, delayMinutes = 60)
         pumpType = PumpType.ACCU_CHEK_COMBO
@@ -57,6 +58,7 @@ class DetailedBolusInfoCopyTest {
         assertThat(copy.mgdlGlucose).isEqualTo(original.mgdlGlucose)
         assertThat(copy.glucoseType).isEqualTo(original.glucoseType)
         assertThat(copy.bolusType).isEqualTo(original.bolusType)
+        assertThat(copy.silent).isEqualTo(original.silent)
         assertThat(copy.carbsDuration).isEqualTo(original.carbsDuration)
         assertThat(copy.eCarbs).isEqualTo(original.eCarbs)
         assertThat(copy.pumpType).isEqualTo(original.pumpType)

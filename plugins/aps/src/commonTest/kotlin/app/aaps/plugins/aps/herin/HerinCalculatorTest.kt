@@ -107,8 +107,9 @@ class HerinCalculatorTest {
         glucose: HerinGlucose? = current(),
         d: Double = 130.0,
         target: Double = 100.0,
-        isf: Double = 50.0
-    ) = HerinCalculator.compute(now, glucose, trend, steady(d), target, isf, iob, HerinMode.SAME_WEEKDAY, utc)
+        isf: Double = 50.0,
+        minBg: Double = 120.0
+    ) = HerinCalculator.compute(now, glucose, trend, steady(d), target, isf, iob, HerinMode.SAME_WEEKDAY, utc, minBg)
 
     @Test fun `formula - flat trend, no IOB - H is the whole G`() {
         // D=130, target 100 -> E=30, ISF 50 -> G=0.6, H=G (no division)
@@ -161,6 +162,49 @@ class HerinCalculatorTest {
         assertFalse(calc(glucose = current(119.0)).deliver)
         assertFalse(calc(glucose = current(119.0)).dataIssue)
         assertEquals(true, calc(glucose = current(120.0)).deliver)
+    }
+
+    @Test fun `horizon - C can be now plus 2, 3 or 4 hours, 3 by default`() {
+        val hour = 60 * min
+        fun at(hours: Int) = listOf(1, 2, 3).map { w -> HerinGlucose(now + hours * hour - w * week, 140.0) }
+        // readings placed around now + 4 h
+        val h4 = at(4)
+        assertEquals(140.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 4))
+        assertEquals(0.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 3))
+        assertEquals(0.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 2))
+        assertEquals(140.0, HerinCalculator.computeD(now, at(2), HerinMode.SAME_WEEKDAY, utc, 2))
+        // default is 3
+        assertEquals(140.0, HerinCalculator.computeD(now, at(3), HerinMode.SAME_WEEKDAY, utc))
+    }
+
+    @Test fun `horizon setting - 2, 3 or 4, default 3`() {
+        assertEquals(listOf(2, 3, 4), HerinHorizon.OPTIONS)
+        assertEquals(3, HerinHorizon.hours(null))
+        assertEquals(3, HerinHorizon.hours("abc"))
+        assertEquals(3, HerinHorizon.hours("1"))
+        assertEquals(3, HerinHorizon.hours("5"))
+        assertEquals(2, HerinHorizon.hours("2"))
+        assertEquals(4, HerinHorizon.hours("4"))
+    }
+
+    @Test fun `minimum glucose is a setting from 80 to 160`() {
+        assertEquals(true, calc(glucose = current(100.0), minBg = 80.0).deliver)
+        assertFalse(calc(glucose = current(79.0), minBg = 80.0).deliver)
+        assertFalse(calc(glucose = current(150.0), minBg = 160.0).deliver)
+        assertEquals(true, calc(glucose = current(160.0), minBg = 160.0).deliver)
+        // the default of the function is the old fixed 120
+        assertFalse(HerinCalculator.compute(now, current(119.0), TrendArrow.FLAT, steady(130.0), 100.0, 50.0, 0.0, HerinMode.SAME_WEEKDAY, utc).deliver)
+    }
+
+    @Test fun `minimum glucose setting - 80 to 160 by 10, default 120`() {
+        assertEquals((80..160 step 10).toList(), HerinMinBg.OPTIONS)
+        assertEquals(120.0, HerinMinBg.mgdl(null))
+        assertEquals(120.0, HerinMinBg.mgdl("abc"))
+        assertEquals(120.0, HerinMinBg.mgdl("75"))
+        assertEquals(120.0, HerinMinBg.mgdl("170"))
+        assertEquals(120.0, HerinMinBg.mgdl("125"))
+        assertEquals(80.0, HerinMinBg.mgdl("80"))
+        assertEquals(160.0, HerinMinBg.mgdl("160"))
     }
 
     @Test fun `missing glucose or unknown trend gives zero`() {

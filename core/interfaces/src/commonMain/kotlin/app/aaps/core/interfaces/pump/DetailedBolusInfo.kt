@@ -36,6 +36,13 @@ class DetailedBolusInfo {
     var mgdlGlucose: Double? = null // Bg value in mgdl
     var glucoseType: TE.MeterType? = null // NS values: Manual, Finger, Sensor
     var bolusType = BS.Type.NORMAL
+
+    /**
+     * The pump should not beep for this bolus. Only a pump that decides the beeps bolus by bolus can honour it
+     * (Omnipod 5 today); the others ignore it. It can only silence: a pump setting that already turns the
+     * bolus beeps off stays off. Used by Hérin, which has its own switch for it.
+     */
+    var silent = false
     var carbsDuration = 0L // in milliseconds
 
     /**
@@ -102,6 +109,7 @@ class DetailedBolusInfo {
         n.mgdlGlucose = mgdlGlucose
         n.glucoseType = glucoseType
         n.bolusType = bolusType
+        n.silent = silent
         n.carbsDuration = carbsDuration
         n.eCarbs = eCarbs
 

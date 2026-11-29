@@ -770,7 +770,8 @@ class OmnipodDashPumpPlugin(
                 OmnipodBooleanPreferenceKey.SmbBeepsEnabled
             else
                 OmnipodBooleanPreferenceKey.BolusBeepsEnabled
-            val bolusBeeps = preferences.get(beepsConfigurationKey)
+            // A bolus can ask for silence (Hérin has its own switch); it never turns the pod setting back on.
+            val bolusBeeps = preferences.get(beepsConfigurationKey) && !detailedBolusInfo.silent
             aapsLogger.info(
                 LTag.PUMP,
                 "deliverTreatment: requestedBolusAmount=$requestedBolusAmount"
