@@ -3,7 +3,7 @@ package app.aaps.plugins.aps.herin
 import kotlinx.datetime.TimeZone
 import kotlin.math.min
 
-/** Z = the lowest hypo found, Y = the sum of (threshold - each hypo), X = target + Y (at most the cap setting), [count] = hypos found. */
+/** Z = the lowest hypo found, Y = the sum of (weight x (threshold - each hypo)), X = target + Y (at most the cap setting), [count] = hypos found. */
 data class HerinHypoResult(val z: Double, val y: Double, val x: Double, val count: Int)
 
 /**
@@ -74,10 +74,14 @@ object HerinHypo {
         horizonHours: Int,
         thresholdMgdl: Double
     ): Part? {
-        val hypos = HerinCalculator.periodValues(now, history, mode, zone, horizonHours).filter { it < thresholdMgdl }
+        val hypos = HerinCalculator.periodSamples(now, history, mode, zone, horizonHours).filter { it.second < thresholdMgdl }
         if (hypos.isEmpty()) return null
-        // One hypo: threshold - Z1. Several: (threshold - Z1) + (threshold - Z2) + ... for every hypo found.
-        return Part(hypos.min(), hypos.sumOf { thresholdMgdl - it }, hypos.size)
+        // Each hypo counts for its age: the most recent period weighs 1, the oldest 1 / number of periods
+        // (30 days: yesterday 30/30 ... 30 days ago 1/30; 8 weeks: last week 8/8 ... 8 weeks ago 1/8).
+        // Y = sum of weight x (threshold - hypo).
+        val periods = HerinCalculator.periodCount(mode)
+        val y = hypos.sumOf { (rank, value) -> (periods + 1 - rank).toDouble() / periods * (thresholdMgdl - value) }
+        return Part(hypos.minOf { it.second }, y, hypos.size)
     }
 
     /** "end,x,ownTimestamp". Null when empty or unreadable. */

@@ -30,16 +30,36 @@ class HerinHypoTest {
     @Test fun `two hypos - Y is the sum of both gaps`() {
         val r = assertNotNull(run(listOf(at(1, 74.0), at(2, 62.0), at(3, 90.0))))
         assertEquals(62.0, r.z)
-        assertEquals(24.0, r.y)
-        assertEquals(124.0, r.x)
+        // day 1 weighs 30/30, day 2 weighs 29/30: 6 + 18 x 29/30
+        assertEquals(6.0 + 18.0 * 29.0 / 30.0, r.y, 1e-9)
+        assertEquals(100.0 + 6.0 + 18.0 * 29.0 / 30.0, r.x, 1e-9)
         assertEquals(2, r.count)
     }
 
     @Test fun `three hypos - Y is the sum of three gaps`() {
         val r = assertNotNull(run(listOf(at(1, 70.0), at(2, 60.0), at(3, 75.0), at(4, 100.0))))
-        assertEquals(35.0, r.y)
-        assertEquals(135.0, r.x)
+        // weights 30/30, 29/30, 28/30: 10 + 20 x 29/30 + 5 x 28/30
+        assertEquals(10.0 + 20.0 * 29.0 / 30.0 + 5.0 * 28.0 / 30.0, r.y, 1e-9)
+        assertEquals(100.0 + 34.0, r.x, 1e-9)
         assertEquals(3, r.count)
+    }
+
+    @Test fun `a hypo weighs less the older it is - 30 days`() {
+        // yesterday 30/30, 10 days ago 21/30, 30 days ago 1/30
+        assertEquals(20.0, assertNotNull(run(listOf(at(1, 60.0)))).y, 1e-9)
+        assertEquals(20.0 * 21.0 / 30.0, assertNotNull(run(listOf(at(10, 60.0)))).y, 1e-9)
+        assertEquals(20.0 / 30.0, assertNotNull(run(listOf(at(30, 60.0)))).y, 1e-9)
+        assertNull(run(listOf(at(31, 60.0))))
+    }
+
+    @Test fun `a hypo weighs less the older it is - 8 weeks`() {
+        val week = 7 * day
+        fun weekly(n: Int) = HerinGlucose(now + 3L * 60 * 60 * 1000 - n * week, 60.0)
+        // last week 8/8, two weeks ago 7/8, the 8th week 1/8
+        assertEquals(20.0, assertNotNull(run(listOf(weekly(1)), mode = HerinMode.SAME_WEEKDAY)).y, 1e-9)
+        assertEquals(20.0 * 7.0 / 8.0, assertNotNull(run(listOf(weekly(2)), mode = HerinMode.SAME_WEEKDAY)).y, 1e-9)
+        assertEquals(20.0 / 8.0, assertNotNull(run(listOf(weekly(8)), mode = HerinMode.SAME_WEEKDAY)).y, 1e-9)
+        assertNull(run(listOf(weekly(9)), mode = HerinMode.SAME_WEEKDAY))
     }
 
     @Test fun `threshold setting - 80 to 100, default 80`() {
@@ -52,11 +72,11 @@ class HerinHypoTest {
 
     @Test fun `a higher threshold counts more values as hypos and raises Y`() {
         val h = listOf(at(1, 85.0), at(2, 70.0))
-        // threshold 80: only 70 -> Y = 10
-        assertEquals(10.0, assertNotNull(run(h)).y)
-        // threshold 90: 85 and 70 -> Y = 5 + 20 = 25
+        // threshold 80: only 70 (day 2, weight 29/30) -> Y = 10 x 29/30
+        assertEquals(10.0 * 29.0 / 30.0, assertNotNull(run(h)).y, 1e-9)
+        // threshold 90: 85 (day 1) and 70 (day 2) -> Y = 5 + 20 x 29/30
         val r = assertNotNull(run(h, threshold = 90.0))
-        assertEquals(25.0, r.y)
+        assertEquals(5.0 + 20.0 * 29.0 / 30.0, r.y, 1e-9)
         assertEquals(2, r.count)
         // 85 is not a hypo at 80, a hypo at 85 is a value strictly under it
         assertNull(run(listOf(at(1, 85.0)), threshold = 85.0))
@@ -64,18 +84,20 @@ class HerinHypoTest {
     }
 
     @Test fun `both modes - Y is the average of the two modes, a mode without hypo is left out`() {
-        // weekday mode: 3 weekly values (70, 70, 70): Y = 30
-        // all days mode sees the same 7/14/21-day readings plus a day-2 hypo at 60 -> Y = 10 + 10 + 10 + 20 = 50
+        // weekday mode: weeks 1, 2, 3 (weights 8/8, 7/8, 6/8) at 70: Y = 10 x 2.625
+        // all days mode sees the same readings at 7, 14, 21 days (weights 24/30, 17/30, 10/30) plus a day-2 hypo at 60 (29/30)
         val h = listOf(at(7, 70.0), at(14, 70.0), at(21, 70.0), at(2, 60.0))
         val all = assertNotNull(run(h, mode = HerinMode.ALL_DAYS))
         val weekly = assertNotNull(run(h, mode = HerinMode.SAME_WEEKDAY))
         val both = assertNotNull(run(h, mode = HerinMode.BOTH))
-        assertEquals(50.0, all.y)
-        assertEquals(30.0, weekly.y)
-        assertEquals(40.0, both.y)
+        val allY = 10.0 * (24.0 + 17.0 + 10.0) / 30.0 + 20.0 * 29.0 / 30.0
+        val weeklyY = 10.0 * (8.0 + 7.0 + 6.0) / 8.0
+        assertEquals(allY, all.y, 1e-9)
+        assertEquals(weeklyY, weekly.y, 1e-9)
+        assertEquals((allY + weeklyY) / 2.0, both.y, 1e-9)
         assertEquals(60.0, both.z)
         // only the all days mode finds a hypo: its Y alone
-        assertEquals(20.0, assertNotNull(run(listOf(at(2, 60.0)), mode = HerinMode.BOTH)).y)
+        assertEquals(20.0 * 29.0 / 30.0, assertNotNull(run(listOf(at(2, 60.0)), mode = HerinMode.BOTH)).y, 1e-9)
         assertNull(run(listOf(at(2, 95.0)), mode = HerinMode.BOTH))
     }
 
@@ -98,7 +120,8 @@ class HerinHypoTest {
         assertEquals(180.0, assertNotNull(run(h, target = 150.0)).x)
         assertEquals(170.0, assertNotNull(run(h, target = 150.0, cap = 170.0)).x)
         assertEquals(160.0, assertNotNull(run(h, target = 150.0, cap = 160.0)).x)
-        assertEquals(65.0, assertNotNull(run(h, target = 150.0)).y)
+        // 35 (day 1) + 30 x 29/30 (day 2)
+        assertEquals(35.0 + 29.0, assertNotNull(run(h, target = 150.0)).y, 1e-9)
     }
 
     @Test fun `a target already at or above the cap is never lowered`() {

@@ -140,19 +140,36 @@ object HerinCalculator {
     ): List<Double> {
         // Both modes: the values of the two, one after the other. D and the hypo prevention do not use this: they calculate each mode apart.
         if (mode == HerinMode.BOTH) return periodValues(now, history, HerinMode.ALL_DAYS, zone, horizonHours) + periodValues(now, history, HerinMode.SAME_WEEKDAY, zone, horizonHours)
+        return periodSamples(now, history, mode, zone, horizonHours).map { it.second }
+    }
+
+    /** Number of periods of a mode: 30 days, or 8 weeks. */
+    fun periodCount(mode: HerinMode): Int = if (mode == HerinMode.SAME_WEEKDAY) WEEKS else DAYS
+
+    /**
+     * Same as [periodValues], with the rank of each period: 1 = the most recent (yesterday, or the same weekday of last
+     * week), up to [periodCount] = the oldest. Not for [HerinMode.BOTH]: the modes are calculated apart.
+     */
+    fun periodSamples(
+        now: Long,
+        history: List<HerinGlucose>,
+        mode: HerinMode,
+        zone: TimeZone = TimeZone.currentSystemDefault(),
+        horizonHours: Int = HerinHorizon.DEFAULT_HOURS
+    ): List<Pair<Int, Double>> {
         val c = Instant.fromEpochMilliseconds(now).plus(horizonHours, DateTimeUnit.HOUR, zone)
-        val values = mutableListOf<Double>()
-        val periods = if (mode == HerinMode.ALL_DAYS) DAYS else WEEKS
-        val unit = if (mode == HerinMode.ALL_DAYS) DateTimeUnit.DAY else DateTimeUnit.WEEK
+        val samples = mutableListOf<Pair<Int, Double>>()
+        val periods = periodCount(mode)
+        val unit = if (mode == HerinMode.SAME_WEEKDAY) DateTimeUnit.WEEK else DateTimeUnit.DAY
         for (i in 1..periods) {
             // Same local clock time, i periods back: follows the daylight saving shift.
             val target = c.minus(i, unit, zone).toEpochMilliseconds()
             val closest = history
                 .filter { abs(it.timestamp - target) <= WINDOW_MS }
                 .minByOrNull { abs(it.timestamp - target) } ?: continue
-            values += closest.mgdl
+            samples += i to closest.mgdl
         }
-        return values
+        return samples
     }
 
     fun computeD(
