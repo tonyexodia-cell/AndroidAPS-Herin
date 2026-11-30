@@ -70,6 +70,7 @@ class BolusWizardTest : TestBaseWithProfile() {
         val bolusIobTotal = IobTotal(System.currentTimeMillis()).also { it.iob = bolusIob }
         val basalIobTotal = IobTotal(System.currentTimeMillis()).also { it.basaliob = basalIob }
         runBlocking { whenever(iobCobCalculator.calculateIobFromBolus()).thenReturn(bolusIobTotal) }
+        runBlocking { whenever(iobCobCalculator.calculateIobFromBolusExcludingHerin()).thenReturn(bolusIobTotal) }
         runBlocking { whenever(iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended()).thenReturn(basalIobTotal) }
 
         testPumpPlugin.pumpDescription = PumpDescription().also {

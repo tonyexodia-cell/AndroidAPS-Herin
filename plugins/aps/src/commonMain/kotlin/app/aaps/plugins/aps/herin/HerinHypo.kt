@@ -3,7 +3,7 @@ package app.aaps.plugins.aps.herin
 import kotlinx.datetime.TimeZone
 import kotlin.math.min
 
-/** Z = the lowest hypo found, Y = 80 - Z, X = target + Y (at most [HerinHypo.MAX_TARGET_MGDL]), [count] = hypos found. */
+/** Z = the lowest hypo found, Y = the sum of (threshold - each hypo), X = target + Y (at most the cap setting), [count] = hypos found. */
 data class HerinHypoResult(val z: Double, val y: Double, val x: Double, val count: Int)
 
 /**
@@ -16,21 +16,23 @@ data class HerinHypoWindow(val end: Long, val x: Double, val ownTimestamp: Long)
 /**
  * Hypo prevention. Looks at the same hour (C = now + N h, 3 by default, the same setting as D) in the past, in the mode chosen in the Hérin settings
  * (same weekday over 8 weeks, or every day over 30 days), one value per period like D. The values under
- * [THRESHOLD_MGDL] are the hypos. With at least the minimum number of them (1, 2 or 3 in the settings, 2 by default): Z = the lowest, Y = 80 - Z,
- * X = profile target + Y, never above [MAX_TARGET_MGDL]. Hérin then holds a temporary target at X for
+ * the threshold (setting: 80, 85, 90, 95 or 100, 80 by default) are the hypos. With at least one: Y = the sum of (threshold - each hypo),
+ * X = profile target + Y, never above the cap setting (160, 170 or 180). Hérin then holds a temporary target at X for
  * the horizon setting (2, 3 or 4 h). Nothing here delivers insulin.
  */
 object HerinHypo {
 
+    /** The glucose under which a past value counts as a hypo: a setting with these choices, 80 by default. */
+    val THRESHOLD_OPTIONS = listOf(80, 85, 90, 95, 100)
     const val THRESHOLD_MGDL = 80.0
 
-    /** How many hypos are needed to act: a setting with these three choices, 2 by default. */
-    val MIN_VALUES_OPTIONS = listOf(1, 2, 3)
-    const val DEFAULT_MIN_VALUES = 2
+    fun threshold(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in THRESHOLD_OPTIONS } ?: THRESHOLD_MGDL.toInt()).toDouble()
 
-    fun minValues(id: String?): Int = id?.toIntOrNull()?.takeIf { it in MIN_VALUES_OPTIONS } ?: DEFAULT_MIN_VALUES
+    /** The cap of X (mg/dL): a setting with these three choices, 180 by default. */
+    val MAX_TARGET_OPTIONS = listOf(160, 170, 180)
+    const val DEFAULT_MAX_TARGET = 180
 
-    const val MAX_TARGET_MGDL = 180.0
+    fun maxTarget(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in MAX_TARGET_OPTIONS } ?: DEFAULT_MAX_TARGET).toDouble()
 
     /** A new X that differs less than this from the running one does not replace the running target. */
     const val SAME_TARGET_TOLERANCE = 1.0
@@ -38,24 +40,44 @@ object HerinHypo {
     /** Too short to be worth a record. */
     const val MIN_TARGET_MS = 60_000L
 
-    /** Null when there is nothing to do: fewer than [minValues] hypos, or X would not be above the target. */
+    /** Null when there is nothing to do: no hypo, or X would not be above the target. */
     fun compute(
         now: Long,
         history: List<HerinGlucose>,
         profileTargetMgdl: Double,
         mode: HerinMode,
-        minValues: Int = DEFAULT_MIN_VALUES,
+        maxTargetMgdl: Double = DEFAULT_MAX_TARGET.toDouble(),
         zone: TimeZone = TimeZone.currentSystemDefault(),
-        horizonHours: Int = HerinHorizon.DEFAULT_HOURS
+        horizonHours: Int = HerinHorizon.DEFAULT_HOURS,
+        thresholdMgdl: Double = THRESHOLD_MGDL
     ): HerinHypoResult? {
-        val hypos = HerinCalculator.periodValues(now, history, mode, zone, horizonHours).filter { it < THRESHOLD_MGDL }
-        if (hypos.size < minValues) return null
-        val z = hypos.min()
-        val y = THRESHOLD_MGDL - z
-        val x = min(MAX_TARGET_MGDL, profileTargetMgdl + y)
+        // Each mode apart. Both modes: the average of the Y of the modes that found a hypo (a mode with none is left out).
+        val modes = if (mode == HerinMode.BOTH) listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY) else listOf(mode)
+        val parts = modes.mapNotNull { hypoPart(now, history, it, zone, horizonHours, thresholdMgdl) }
+        if (parts.isEmpty()) return null
+        val z = parts.minOf { it.z }
+        val y = parts.sumOf { it.y } / parts.size
+        val count = parts.sumOf { it.count }
+        val x = min(maxTargetMgdl, profileTargetMgdl + y)
         // A target of the user above the cap: Hérin never lowers a target.
         if (x <= profileTargetMgdl) return null
-        return HerinHypoResult(z, y, x, hypos.size)
+        return HerinHypoResult(z, y, x, count)
+    }
+
+    private class Part(val z: Double, val y: Double, val count: Int)
+
+    private fun hypoPart(
+        now: Long,
+        history: List<HerinGlucose>,
+        mode: HerinMode,
+        zone: TimeZone,
+        horizonHours: Int,
+        thresholdMgdl: Double
+    ): Part? {
+        val hypos = HerinCalculator.periodValues(now, history, mode, zone, horizonHours).filter { it < thresholdMgdl }
+        if (hypos.isEmpty()) return null
+        // One hypo: threshold - Z1. Several: (threshold - Z1) + (threshold - Z2) + ... for every hypo found.
+        return Part(hypos.min(), hypos.sumOf { thresholdMgdl - it }, hypos.size)
     }
 
     /** "end,x,ownTimestamp". Null when empty or unreadable. */

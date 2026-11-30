@@ -73,7 +73,7 @@ import dev.zacsweers.metro.IntKey as MetroIntKey
  * (loop disabled, LGS, suspended, disconnected) delivers nothing.
  *
  * Hypo prevention (own switch in the Hérin settings, off by default): every N minutes it looks, at the hour C
- * (now + N h, 3 by default: setting), for the hypos (under 80 mg/dL) of the past (see [HerinHypo]) and, when it finds enough, holds a
+ * (now + N h, 3 by default: setting), for the hypos (under the threshold setting, 80 mg/dL by default) of the past (see [HerinHypo]) and, when it finds enough, holds a
  * temporary target for 3 hours. It never delivers insulin. A temporary target of the user has priority: Hérin
  * takes over when it ends, for the time left. Hérin recognises its own target by its start time, so it never
  * cancels one of the user's. To cancel Hérin's target, switch the prevention off: while it is on, a cancelled
@@ -119,7 +119,7 @@ class HerinPlugin(
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "herin_settings",
         title = TextRef.Literal("Hérin"),
-        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoFrequency, HerinStringKey.HypoMinValues, HerinBooleanKey.BolusBeeps),
+        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoFrequency, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps),
         icon = pluginDescription.icon
     )
 
@@ -242,11 +242,12 @@ class HerinPlugin(
         val history = persistenceLayer
             .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
             .map { HerinGlucose(it.timestamp, it.value) }
-        val minValues = HerinHypo.minValues(preferences.get(HerinStringKey.HypoMinValues))
+        val maxTarget = HerinHypo.maxTarget(preferences.get(HerinStringKey.HypoMaxTarget))
+        val threshold = HerinHypo.threshold(preferences.get(HerinStringKey.HypoThreshold))
         val horizon = HerinHorizon.hours(preferences.get(HerinStringKey.Horizon))
-        val found = HerinHypo.compute(now, history, profileTarget, mode, minValues, horizonHours = horizon)
+        val found = HerinHypo.compute(now, history, profileTarget, mode, maxTarget, horizonHours = horizon, thresholdMgdl = threshold)
         if (found == null) {
-            aapsLogger.debug(LTag.APS, "Hérin prévention hypos : moins de $minValues hypo(s) à l'heure C, rien à faire")
+            aapsLogger.debug(LTag.APS, "Hérin prévention hypos : aucune hypo à l'heure C, rien à faire")
             return window
         }
         val running = window != null && window.end - now > 2 * interval
@@ -256,7 +257,7 @@ class HerinPlugin(
         saveWindow(fresh)
         aapsLogger.debug(
             LTag.APS,
-            "Hérin prévention hypos : ${found.count} hypos, Z=${found.z} Y=${found.y} X=${found.x} cible temporaire de 3 h (mode ${mode.id})"
+            "Hérin prévention hypos : ${found.count} hypos, Z=${found.z} Y=${found.y} X=${found.x} cible temporaire de ${horizon} h (mode ${mode.id})"
         )
         return fresh
     }
@@ -389,7 +390,7 @@ class HerinPlugin(
             return Plan(0.0, last.value, used)
         }
         val pump = activePlugin.activePump
-        val units = HerinCalculator.roundDown(result.units, pump.bolusStepSize(result.units))
+        val units = HerinCalculator.roundNearest(result.units, pump.bolusStepSize(result.units))
         if (units <= 0.0) {
             skip("H inférieur au pas de la pompe (${result.reason})")
             return Plan(0.0, last.value, used)

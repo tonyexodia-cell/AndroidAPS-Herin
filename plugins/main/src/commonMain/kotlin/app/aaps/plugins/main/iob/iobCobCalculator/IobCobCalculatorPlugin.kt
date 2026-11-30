@@ -562,6 +562,8 @@ class IobCobCalculatorPlugin(
 
     override suspend fun calculateIobFromBolus(): IobTotal = calculateIobFromBolusToTime(dateUtil.now())
 
+    override suspend fun calculateIobFromBolusExcludingHerin(): IobTotal = calculateIobFromBolusToTime(dateUtil.now(), excludeHerin = true)
+
     /**
      * Ids of the boluses that the Hérin plugin delivered. Only while Hérin is switched on: with Hérin off, every
      * bolus counts for the base algorithm, which is the safe side.

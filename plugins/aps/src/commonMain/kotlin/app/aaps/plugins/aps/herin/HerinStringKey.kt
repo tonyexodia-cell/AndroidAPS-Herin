@@ -19,7 +19,8 @@ enum class HerinStringKey(
     Frequency("herin_cycle_minutes", "20"),
     Ledger("herin_bolus_ledger", ""),
     HypoFrequency("herin_hypo_cycle_minutes", "10"),
-    HypoMinValues("herin_hypo_min_values", "2"),
+    HypoMaxTarget("herin_hypo_max_target", "180"),
+    HypoThreshold("herin_hypo_threshold", "80"),
     MinBg("herin_min_bg", "120"),
     Horizon("herin_horizon_hours", "3"),
     HypoState("herin_hypo_state", "");
@@ -31,7 +32,8 @@ enum class HerinStringKey(
                 Frequency -> "Hérin : fréquence du calcul"
                 Ledger    -> "Hérin : registre interne des bolus"
                 HypoFrequency -> "Prévention des hypos : fréquence du déclenchement"
-                HypoMinValues -> "Prévention des hypos : nombre minimal d'hypos"
+                HypoMaxTarget -> "Prévention des hypos : cible maximale"
+                HypoThreshold -> "Prévention des hypos : seuil d'hypoglycémie"
                 MinBg     -> "Hérin : glycémie minimale pour livrer"
                 Horizon   -> "Hérin : heure de prévision (C)"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
@@ -39,11 +41,12 @@ enum class HerinStringKey(
         )
     override val summary: TextRef?
         get() = when (this) {
-            DMode     -> TextRef.Literal("Un seul choix possible")
+            DMode     -> TextRef.Literal("Un seul mode, ou les deux avec la moyenne de leurs résultats")
             Frequency -> TextRef.Literal("Minutes entre deux calculs")
             Ledger    -> null
             HypoFrequency -> TextRef.Literal("Minutes entre deux recherches d'hypos")
-            HypoMinValues -> TextRef.Literal("Valeurs sous 80 mg/dL à l'heure C pour déclencher")
+            HypoMaxTarget -> TextRef.Literal("La cible temporaire de la prévention ne dépasse jamais cette valeur (mg/dL)")
+            HypoThreshold -> TextRef.Literal("Une valeur passée sous ce seuil (mg/dL) compte comme une hypo")
             MinBg     -> TextRef.Literal("Sous cette glycémie actuelle (mg/dL), Hérin ne livre aucun bolus")
             Horizon   -> TextRef.Literal("Heures devant maintenant où Hérin regarde l'historique : pour D et pour la prévention des hypos")
             HypoState -> null
@@ -59,18 +62,21 @@ enum class HerinStringKey(
 
     // The frequency of the hypo prevention is only shown while its switch is on.
     override val dependency: BooleanPreferenceKey?
-        get() = if (this == HypoFrequency || this == HypoMinValues) HerinBooleanKey.HypoPrevention else null
+        get() = if (this == HypoFrequency || this == HypoMaxTarget || this == HypoThreshold) HerinBooleanKey.HypoPrevention else null
 
     // Not named in the constructor: `entries` is already the list of this enum's values in Kotlin.
     override val entries: Map<String, TextRef>
         get() = when (this) {
             DMode     -> mapOf(
                 HerinMode.ALL_DAYS.id to TextRef.Literal("Médiane sur l'ensemble des 30 derniers jours"),
-                HerinMode.SAME_WEEKDAY.id to TextRef.Literal("Médiane du même jour de la semaine, sur 8 semaines")
+                HerinMode.SAME_WEEKDAY.id to TextRef.Literal("Médiane du même jour de la semaine, sur 8 semaines"),
+                HerinMode.BOTH.id to TextRef.Literal("Les deux : moyenne des deux médianes (30 jours et même jour, 8 semaines)")
             )
 
-            Frequency, HypoFrequency -> HerinFrequency.OPTIONS.associate { it.toString() to TextRef.Literal("Toutes les $it minutes") }
-            HypoMinValues -> HerinHypo.MIN_VALUES_OPTIONS.associate { it.toString() to TextRef.Literal(if (it == 1) "1 valeur" else "$it valeurs") }
+            Frequency -> HerinFrequency.DOSE_OPTIONS.associate { it.toString() to TextRef.Literal("Toutes les $it minutes") }
+            HypoFrequency -> HerinFrequency.OPTIONS.associate { it.toString() to TextRef.Literal("Toutes les $it minutes") }
+            HypoMaxTarget -> HerinHypo.MAX_TARGET_OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
+            HypoThreshold -> HerinHypo.THRESHOLD_OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
             MinBg     -> HerinMinBg.OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
             Horizon   -> HerinHorizon.OPTIONS.associate { it.toString() to TextRef.Literal("Maintenant + $it h") }
             Ledger, HypoState -> emptyMap()

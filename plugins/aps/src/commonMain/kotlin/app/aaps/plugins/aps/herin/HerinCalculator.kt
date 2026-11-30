@@ -10,14 +10,17 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.time.Instant
 
-/** How D is calculated. Exactly one mode is active, chosen in the Hérin settings. */
+/** How D is calculated: one answer in the Hérin settings, one of the two modes or both (the average of the two). */
 enum class HerinMode(val id: String) {
 
     /** Median of the closest value to C on each of the last 30 days. */
     ALL_DAYS("all_days"),
 
     /** Median of the closest value to C on the same weekday, over the last 8 weeks. */
-    SAME_WEEKDAY("same_weekday");
+    SAME_WEEKDAY("same_weekday"),
+
+    /** Both modes are calculated apart and the average is used. A mode without enough values is left out. */
+    BOTH("both");
 
     companion object {
 
@@ -68,14 +71,18 @@ object HerinMinBg {
 /** How often a Hérin cycle runs. One answer in the settings, from a fixed list (never 0 or 1 minute). */
 object HerinFrequency {
 
+    /** The hypo prevention search: 5 minutes is fine there, it does not send anything to the pump. */
     val OPTIONS = listOf(5, 10, 15, 20, 30, 60)
+
+    /** The dose cycle: no 5 minutes, it would send a command to the pump for amounts too small to matter. */
+    val DOSE_OPTIONS = listOf(10, 15, 20, 30, 60)
     const val DEFAULT_MIN = 20
 
     /** The hypo prevention is looked at more often than the dose: its own default. */
     const val HYPO_DEFAULT_MIN = 10
 
     fun minutes(id: String?, default: Int = DEFAULT_MIN): Int = id?.toIntOrNull()?.takeIf { it in OPTIONS } ?: default
-    fun ms(id: String?): Long = minutes(id) * 60_000L
+    fun ms(id: String?): Long = (id?.toIntOrNull()?.takeIf { it in DOSE_OPTIONS } ?: DEFAULT_MIN) * 60_000L
     fun hypoMs(id: String?): Long = minutes(id, HYPO_DEFAULT_MIN) * 60_000L
 }
 
@@ -84,7 +91,7 @@ object HerinFrequency {
  * safety rules, all of which are in [compute]:
  *  - glucose and trend older than 10 minutes, or missing: no delivery, nothing is estimated
  *  - current glucose below the minimum of the settings ([MIN_BG_MGDL], 120 mg/dL, unless changed): no delivery
- *  - trend: falling slowly (↘) G / 2; falling fast (↓, ⇊) G = 0; every other trend G x 1
+ *  - trend: H = G - IA-H + k x G, k = 0 flat, +1/3 ↗, +2/3 ↑ ⇈, -1/3 ↘, -2/3 ↓, -3/3 two or three arrows down (H = 0)
  *  - Hérin's own IOB (the boluses it delivered, never counted below 0) is taken off G: Hérin only delivers what
  *    is still missing, so it can never pile up on its own insulin. The IOB of the base algorithm is not read
  *
@@ -108,6 +115,7 @@ object HerinCalculator {
     fun historyDays(mode: HerinMode): Long = when (mode) {
         HerinMode.ALL_DAYS    -> DAYS.toLong()
         HerinMode.SAME_WEEKDAY -> WEEKS * 7L
+        HerinMode.BOTH         -> max(DAYS.toLong(), WEEKS * 7L)
     }
     const val MIN_BG_MGDL = 120.0
 
@@ -130,6 +138,8 @@ object HerinCalculator {
         zone: TimeZone = TimeZone.currentSystemDefault(),
         horizonHours: Int = HerinHorizon.DEFAULT_HOURS
     ): List<Double> {
+        // Both modes: the values of the two, one after the other. D and the hypo prevention do not use this: they calculate each mode apart.
+        if (mode == HerinMode.BOTH) return periodValues(now, history, HerinMode.ALL_DAYS, zone, horizonHours) + periodValues(now, history, HerinMode.SAME_WEEKDAY, zone, horizonHours)
         val c = Instant.fromEpochMilliseconds(now).plus(horizonHours, DateTimeUnit.HOUR, zone)
         val values = mutableListOf<Double>()
         val periods = if (mode == HerinMode.ALL_DAYS) DAYS else WEEKS
@@ -152,12 +162,38 @@ object HerinCalculator {
         zone: TimeZone = TimeZone.currentSystemDefault(),
         horizonHours: Int = HerinHorizon.DEFAULT_HOURS
     ): Double {
+        if (mode == HerinMode.BOTH) {
+            // Each mode apart, then the average. A mode with too few values gives 0 and is left out; both empty: 0.
+            val parts = listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY)
+                .map { computeD(now, history, it, zone, horizonHours) }
+                .filter { it > 0.0 }
+            return if (parts.isEmpty()) 0.0 else parts.sum() / parts.size
+        }
         val values = periodValues(now, history, mode, zone, horizonHours).toMutableList()
         val minValues = if (mode == HerinMode.ALL_DAYS) MIN_VALUES_ALL_DAYS else MIN_VALUES_WEEKDAY
         if (values.size < minValues) return 0.0
         values.sort()
         val mid = values.size / 2
         return if (values.size % 2 == 1) values[mid] else (values[mid - 1] + values[mid]) / 2.0
+    }
+
+    /**
+     * Share of G added (or taken off) for the trend of the current reading:
+     * flat 0, ↗ +1/3, ↑ ⇈ and three arrows up +2/3, ↘ -1/3, ↓ -2/3, two or three arrows down -3/3 (H = 0).
+     */
+    fun trendCoefficient(trend: TrendArrow): Double = when (trend) {
+        TrendArrow.FORTY_FIVE_UP                                       -> 1.0 / 3.0
+        TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP -> 2.0 / 3.0
+        TrendArrow.FORTY_FIVE_DOWN                                     -> -1.0 / 3.0
+        TrendArrow.SINGLE_DOWN                                         -> -2.0 / 3.0
+        TrendArrow.DOUBLE_DOWN, TrendArrow.TRIPLE_DOWN                 -> -1.0
+        else                                                           -> 0.0
+    }
+
+    private fun trendLabel(k: Double): String = when {
+        k > 0.0 -> "+${(k * 3).let { if (it % 1.0 == 0.0) it.toInt() else it }}/3"
+        k < 0.0 -> "${(k * 3).let { if (it % 1.0 == 0.0) it.toInt() else it }}/3"
+        else    -> "0"
     }
 
     /**
@@ -191,18 +227,19 @@ object HerinCalculator {
         val d = computeD(now, history, mode, zone, horizonHours)
         val e = max(0.0, d - targetMgdl)
         val f = 1.0 / isfMgdl
-        val g = f * e * when (trend) {
-            TrendArrow.FORTY_FIVE_DOWN                                       -> 0.5
-            TrendArrow.SINGLE_DOWN, TrendArrow.DOUBLE_DOWN, TrendArrow.TRIPLE_DOWN, TrendArrow.NONE -> 0.0
-            else                                                             -> 1.0
-        }
+        val g = f * e
+        val k = trendCoefficient(trend)
         val iob = max(0.0, iobUnits)
-        val h = max(0.0, g - iob)
-        val why = if (g > 0.0 && h == 0.0) " (l'IA de Hérin couvre déjà G)" else ""
-        return HerinResult(h, "D=$d E=$e G=$g IA-H=$iob H=$h tendance=${trend.text}$why", d, e, g, iob)
+        // H = G - IA-H + k x G, never below 0. Two fast arrows down: k = -1, so H = 0.
+        val h = max(0.0, g + k * g - iob)
+        val why = if (g > 0.0 && h == 0.0) " (l'IA de Hérin couvre déjà G, ou tendance fortement descendante)" else ""
+        return HerinResult(h, "D=$d E=$e G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
     }
 
-    /** Rounds down to the pump step. Never rounds up: a value under one step gives 0. */
-    fun roundDown(units: Double, step: Double): Double =
-        if (step <= 0.0) 0.0 else floor(units / step + 1e-9) * step
+    /**
+     * Rounds to the nearest pump step: 0.04 U gives 0.05 U, 0.02 U gives 0. The extra (at most half a step) is
+     * counted in Hérin's own IOB and taken off the next dose.
+     */
+    fun roundNearest(units: Double, step: Double): Double =
+        if (step <= 0.0) 0.0 else floor(units / step + 0.5 + 1e-9) * step
 }

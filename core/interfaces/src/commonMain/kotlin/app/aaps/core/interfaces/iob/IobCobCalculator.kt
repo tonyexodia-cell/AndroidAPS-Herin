@@ -69,6 +69,12 @@ interface IobCobCalculator {
     suspend fun calculateIobFromBolus(): IobTotal
 
     /**
+     * Same as [calculateIobFromBolus] but without the boluses delivered by Hérin (the IOB the base algorithm reads).
+     * Same as [calculateIobFromBolus] when Hérin is off or has nothing recorded.
+     */
+    suspend fun calculateIobFromBolusExcludingHerin(): IobTotal = calculateIobFromBolus()
+
+    /**
      *  Calculate IOB of base basal insulin (usually not accounted towards IOB)
      *
      *  @param  toTime

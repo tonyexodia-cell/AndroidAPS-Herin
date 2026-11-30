@@ -95,6 +95,31 @@ class HerinCalculatorTest {
         assertEquals(0.0, HerinCalculator.computeD(now, listOf(atDay(31, 130.0)), HerinMode.ALL_DAYS, utc))
     }
 
+    @Test fun `both modes - D is the average of the two medians`() {
+        // all days: the weekly readings are also daily readings (7, 14, 21 days back) -> median of 100, 110, 120, 140
+        val history = listOf(
+            atDay(7, 100.0), atDay(14, 110.0), atDay(21, 120.0), atDay(2, 140.0)
+        )
+        val allDays = HerinCalculator.computeD(now, history, HerinMode.ALL_DAYS, utc)
+        val weekday = HerinCalculator.computeD(now, history, HerinMode.SAME_WEEKDAY, utc)
+        assertEquals(115.0, allDays, 1e-9)
+        assertEquals(110.0, weekday, 1e-9)
+        assertEquals((allDays + weekday) / 2.0, HerinCalculator.computeD(now, history, HerinMode.BOTH, utc), 1e-9)
+    }
+
+    @Test fun `both modes - a mode without enough values is left out`() {
+        // one daily value: all days gives it, the weekday mode has too few
+        assertEquals(130.0, HerinCalculator.computeD(now, listOf(atDay(3, 130.0)), HerinMode.BOTH, utc), 1e-9)
+        // three weekly values: both modes find the same three, same result
+        assertEquals(130.0, HerinCalculator.computeD(now, steady(130.0), HerinMode.BOTH, utc), 1e-9)
+        assertEquals(0.0, HerinCalculator.computeD(now, emptyList(), HerinMode.BOTH, utc))
+    }
+
+    @Test fun `both modes - the history is loaded for the longest`() {
+        assertEquals(56L, HerinCalculator.historyDays(HerinMode.BOTH))
+        assertEquals(HerinMode.BOTH, HerinMode.fromId("both"))
+    }
+
     @Test fun `mode ids round trip, unknown falls back to all days`() {
         assertEquals(HerinMode.SAME_WEEKDAY, HerinMode.fromId(HerinMode.SAME_WEEKDAY.id))
         assertEquals(HerinMode.ALL_DAYS, HerinMode.fromId("???"))
@@ -130,24 +155,35 @@ class HerinCalculatorTest {
         assertFalse(calc(d = 90.0).deliver)
     }
 
-    @Test fun `rising trends do not multiply G any more`() {
-        for (t in listOf(TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP, TrendArrow.FORTY_FIVE_UP, TrendArrow.FLAT))
-            assertEquals(0.6, calc(trend = t).units, 1e-9)
+    @Test fun `rising trends add a share of G`() {
+        assertEquals(0.6, calc(trend = TrendArrow.FLAT).units, 1e-9)
+        assertEquals(0.8, calc(trend = TrendArrow.FORTY_FIVE_UP).units, 1e-9)
+        for (t in listOf(TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP))
+            assertEquals(1.0, calc(trend = t).units, 1e-9)
+        // the IA of Hérin is taken off after the share is added: 0.6 + 0.4 - 0.3
+        assertEquals(0.7, calc(trend = TrendArrow.SINGLE_UP, iob = 0.3).units, 1e-9)
     }
 
-    @Test fun `slow fall halves G, fast fall zeroes it`() {
-        assertEquals(0.3, calc(trend = TrendArrow.FORTY_FIVE_DOWN).units, 1e-9)
-        assertEquals(0.2, calc(trend = TrendArrow.FORTY_FIVE_DOWN, iob = 0.1).units, 1e-9)
-        assertEquals(0.0, calc(trend = TrendArrow.SINGLE_DOWN).units)
+    @Test fun `falling trends take a share of G off`() {
+        assertEquals(0.4, calc(trend = TrendArrow.FORTY_FIVE_DOWN).units, 1e-9)
+        assertEquals(0.3, calc(trend = TrendArrow.FORTY_FIVE_DOWN, iob = 0.1).units, 1e-9)
+        assertEquals(0.2, calc(trend = TrendArrow.SINGLE_DOWN).units, 1e-9)
+        assertEquals(0.0, calc(trend = TrendArrow.SINGLE_DOWN, iob = 0.2).units, 1e-9)
         assertEquals(0.0, calc(trend = TrendArrow.DOUBLE_DOWN).units)
         assertEquals(0.0, calc(trend = TrendArrow.TRIPLE_DOWN).units)
+    }
+
+    @Test fun `trend coefficients`() {
+        assertEquals(0.0, HerinCalculator.trendCoefficient(TrendArrow.FLAT), 1e-9)
+        assertEquals(-1.0, HerinCalculator.trendCoefficient(TrendArrow.DOUBLE_DOWN), 1e-9)
+        assertEquals(2.0 / 3.0, HerinCalculator.trendCoefficient(TrendArrow.DOUBLE_UP), 1e-9)
     }
 
     @Test fun `worked example - D 300, target 80, ISF 33`() {
         val r = calc(d = 300.0, target = 80.0, isf = 33.0)
         assertEquals(220.0 / 33.0, r.g, 1e-9)
         assertEquals(220.0 / 33.0, r.units, 1e-9)
-        assertEquals(6.65, HerinCalculator.roundDown(r.units, 0.05), 1e-9)
+        assertEquals(6.65, HerinCalculator.roundNearest(r.units, 0.05), 1e-9)
         assertEquals(220.0 / 33.0 - 2.0, calc(d = 300.0, target = 80.0, isf = 33.0, iob = 2.0).units, 1e-9)
         assertEquals(0.0, calc(d = 300.0, target = 80.0, isf = 33.0, iob = 6.7).units)
     }
@@ -221,10 +257,17 @@ class HerinCalculatorTest {
         assertEquals(5, HerinFrequency.minutes("5"))
         assertEquals(60, HerinFrequency.minutes("60"))
         assertEquals(20 * 60_000L, HerinFrequency.ms("20"))
+        // the dose cycle has no 5 minutes: an old saved 5 goes back to 20
+        assertEquals(20 * 60_000L, HerinFrequency.ms("5"))
+        assertEquals(10 * 60_000L, HerinFrequency.ms("10"))
     }
 
-    @Test fun `rounding is always down to the pump step`() {
-        assertEquals(0.15, HerinCalculator.roundDown(0.19, 0.05), 1e-9)
-        assertEquals(0.0, HerinCalculator.roundDown(0.04, 0.05), 1e-9)
+    @Test fun `rounding is to the nearest pump step`() {
+        assertEquals(0.20, HerinCalculator.roundNearest(0.19, 0.05), 1e-9)
+        assertEquals(0.05, HerinCalculator.roundNearest(0.04, 0.05), 1e-9)
+        assertEquals(0.05, HerinCalculator.roundNearest(0.03, 0.05), 1e-9)
+        assertEquals(0.0, HerinCalculator.roundNearest(0.02, 0.05), 1e-9)
+        assertEquals(0.0, HerinCalculator.roundNearest(0.0, 0.05), 1e-9)
+        assertEquals(0.0, HerinCalculator.roundNearest(0.5, 0.0), 1e-9)
     }
 }
