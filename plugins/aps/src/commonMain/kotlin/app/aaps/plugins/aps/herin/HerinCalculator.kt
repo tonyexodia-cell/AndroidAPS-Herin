@@ -108,7 +108,7 @@ object HerinFrequency {
  * safety rules, all of which are in [compute]:
  *  - glucose and trend older than 10 minutes, or missing: no delivery, nothing is estimated
  *  - current glucose below the minimum of the settings ([MIN_BG_MGDL], 120 mg/dL, unless changed): no delivery
- *  - trend: H = G - IA-H + k x G, k = 0 flat, +1/3 ↗, +2/3 ↑ ⇈, -1/3 ↘, -2/3 ↓, -3/3 two or three arrows down (H = 0)
+ *  - trend: no share added or taken off; two or three arrows down give H = 0, a missing trend gives no delivery
  *  - Hérin's own IOB (the boluses it delivered, never counted below 0) is taken off G: Hérin only delivers what
  *    is still missing, so it can never pile up on its own insulin. The IOB of the base algorithm is not read
  *
@@ -212,16 +212,12 @@ object HerinCalculator {
     }
 
     /**
-     * Share of G added (or taken off) for the trend of the current reading:
-     * flat 0, ↗ +1/3, ↑ ⇈ and three arrows up +2/3, ↘ -1/3, ↓ -2/3, two or three arrows down -3/3 (H = 0).
+     * No share of G is added or taken off any more, whatever the arrow. Only two or three arrows down
+     * stop Hérin (k = -1, so H = 0). A missing trend (NONE) is refused earlier, in [compute].
      */
     fun trendCoefficient(trend: TrendArrow): Double = when (trend) {
-        TrendArrow.FORTY_FIVE_UP                                       -> 1.0 / 3.0
-        TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP -> 2.0 / 3.0
-        TrendArrow.FORTY_FIVE_DOWN                                     -> -1.0 / 3.0
-        TrendArrow.SINGLE_DOWN                                         -> -2.0 / 3.0
-        TrendArrow.DOUBLE_DOWN, TrendArrow.TRIPLE_DOWN                 -> -1.0
-        else                                                           -> 0.0
+        TrendArrow.DOUBLE_DOWN, TrendArrow.TRIPLE_DOWN -> -1.0
+        else                                           -> 0.0
     }
 
     private fun trendLabel(k: Double): String = when {
@@ -266,10 +262,10 @@ object HerinCalculator {
         val g = f * e * (dosePercent / 100.0)
         val k = trendCoefficient(trend)
         val iob = max(0.0, iobUnits)
-        // H = G - IA-H + k x G, never below 0. Two fast arrows down: k = -1, so H = 0.
+        // H = G - IA-H, never below 0. Two fast arrows down: k = -1, so H = 0.
         val h = max(0.0, g + k * g - iob)
         val why = if (g > 0.0 && h == 0.0) " (l'IA de Hérin couvre déjà G, ou tendance fortement descendante)" else ""
-        return HerinResult(h, "D=$d E=$e dose=${dosePercent}% G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
+        return HerinResult(h, "D=$d E=$e ISF=${isfMgdl} dose=${dosePercent}% G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
     }
 
     /**

@@ -156,20 +156,13 @@ class HerinCalculatorTest {
         assertFalse(calc(d = 90.0).deliver)
     }
 
-    @Test fun `rising trends add a share of G`() {
-        assertEquals(0.6, calc(trend = TrendArrow.FLAT).units, 1e-9)
-        assertEquals(0.8, calc(trend = TrendArrow.FORTY_FIVE_UP).units, 1e-9)
-        for (t in listOf(TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP))
-            assertEquals(1.0, calc(trend = t).units, 1e-9)
-        // the IA of Hérin is taken off after the share is added: 0.6 + 0.4 - 0.3
-        assertEquals(0.7, calc(trend = TrendArrow.SINGLE_UP, iob = 0.3).units, 1e-9)
+    @Test fun `rising and slowly falling trends change nothing`() {
+        for (t in listOf(TrendArrow.FLAT, TrendArrow.FORTY_FIVE_UP, TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP, TrendArrow.FORTY_FIVE_DOWN, TrendArrow.SINGLE_DOWN))
+            assertEquals(0.6, calc(trend = t).units, 1e-9)
+        assertEquals(0.3, calc(trend = TrendArrow.SINGLE_UP, iob = 0.3).units, 1e-9)
     }
 
-    @Test fun `falling trends take a share of G off`() {
-        assertEquals(0.4, calc(trend = TrendArrow.FORTY_FIVE_DOWN).units, 1e-9)
-        assertEquals(0.3, calc(trend = TrendArrow.FORTY_FIVE_DOWN, iob = 0.1).units, 1e-9)
-        assertEquals(0.2, calc(trend = TrendArrow.SINGLE_DOWN).units, 1e-9)
-        assertEquals(0.0, calc(trend = TrendArrow.SINGLE_DOWN, iob = 0.2).units, 1e-9)
+    @Test fun `two or three arrows down give H = 0`() {
         assertEquals(0.0, calc(trend = TrendArrow.DOUBLE_DOWN).units)
         assertEquals(0.0, calc(trend = TrendArrow.TRIPLE_DOWN).units)
     }
@@ -177,7 +170,7 @@ class HerinCalculatorTest {
     @Test fun `trend coefficients`() {
         assertEquals(0.0, HerinCalculator.trendCoefficient(TrendArrow.FLAT), 1e-9)
         assertEquals(-1.0, HerinCalculator.trendCoefficient(TrendArrow.DOUBLE_DOWN), 1e-9)
-        assertEquals(2.0 / 3.0, HerinCalculator.trendCoefficient(TrendArrow.DOUBLE_UP), 1e-9)
+        assertEquals(0.0, HerinCalculator.trendCoefficient(TrendArrow.DOUBLE_UP), 1e-9)
     }
 
     @Test fun `worked example - D 300, target 80, ISF 33`() {
@@ -286,8 +279,8 @@ class HerinCalculatorTest {
         assertEquals(1.8, calc(pct = 300.0).units, 1e-9)
         assertEquals(0.0, calc(pct = 0.0).units, 1e-9)
         assertFalse(calc(pct = 0.0).deliver)
-        // 0.3 + 1/3 x 0.3 - 0.1
-        assertEquals(0.3, calc(pct = 50.0, trend = TrendArrow.FORTY_FIVE_UP, iob = 0.1).units, 1e-9)
+        // 0.3 - 0.1
+        assertEquals(0.2, calc(pct = 50.0, trend = TrendArrow.FORTY_FIVE_UP, iob = 0.1).units, 1e-9)
     }
 
     @Test fun `dose percentage text is read, clamped to the range or falls back to 100`() {
