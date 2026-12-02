@@ -28,11 +28,8 @@ object HerinHypo {
 
     fun threshold(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in THRESHOLD_OPTIONS } ?: THRESHOLD_MGDL.toInt()).toDouble()
 
-    /** The cap of X (mg/dL): a setting with these three choices, 180 by default. */
-    val MAX_TARGET_OPTIONS = listOf(160, 170, 180)
-    const val DEFAULT_MAX_TARGET = 180
-
-    fun maxTarget(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in MAX_TARGET_OPTIONS } ?: DEFAULT_MAX_TARGET).toDouble()
+    /** The cap of X (mg/dL): fixed, no setting. */
+    const val DEFAULT_MAX_TARGET = 160
 
     /** A new X that differs less than this from the running one does not replace the running target. */
     const val SAME_TARGET_TOLERANCE = 1.0

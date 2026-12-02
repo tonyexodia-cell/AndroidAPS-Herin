@@ -251,17 +251,15 @@ class HerinCalculatorTest {
         assertFalse(calc(trend = TrendArrow.NONE).deliver)
     }
 
-    @Test fun `frequency - only the listed values, default 20`() {
+    @Test fun `frequency - hypo search values, fixed dose cycle`() {
         assertEquals(20, HerinFrequency.minutes(null))
         assertEquals(20, HerinFrequency.minutes("abc"))
         assertEquals(20, HerinFrequency.minutes("0"))
         assertEquals(20, HerinFrequency.minutes("1"))
         assertEquals(5, HerinFrequency.minutes("5"))
         assertEquals(60, HerinFrequency.minutes("60"))
-        assertEquals(20 * 60_000L, HerinFrequency.ms("20"))
-        // the dose cycle has no 5 minutes: an old saved 5 goes back to 20
-        assertEquals(20 * 60_000L, HerinFrequency.ms("5"))
-        assertEquals(10 * 60_000L, HerinFrequency.ms("10"))
+        // the dose cycle is fixed at 9 minutes
+        assertEquals(9 * 60_000L, HerinFrequency.DOSE_CYCLE_MS)
     }
 
     @Test fun `rounding is to the nearest pump step`() {

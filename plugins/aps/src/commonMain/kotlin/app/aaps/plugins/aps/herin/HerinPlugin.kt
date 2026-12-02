@@ -119,7 +119,7 @@ class HerinPlugin(
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "herin_settings",
         title = TextRef.Literal("Hérin"),
-        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DosePercent, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoFrequency, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps),
+        items = listOf(HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DosePercent, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps),
         icon = pluginDescription.icon
     )
 
@@ -224,7 +224,7 @@ class HerinPlugin(
             hypoLast = 0L
             return
         }
-        val interval = HerinFrequency.hypoMs(preferences.get(HerinStringKey.HypoFrequency))
+        val interval = HerinFrequency.HYPO_CYCLE_MS
         if (hypoLast == 0L || now < hypoLast || now - hypoLast >= interval) {
             val profile = profileFunction.getProfile()
             // No profile yet (start of the app): the search is not used up, it comes again at the next tick.
@@ -242,7 +242,7 @@ class HerinPlugin(
         val history = persistenceLayer
             .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
             .map { HerinGlucose(it.timestamp, it.value) }
-        val maxTarget = HerinHypo.maxTarget(preferences.get(HerinStringKey.HypoMaxTarget))
+        val maxTarget = HerinHypo.DEFAULT_MAX_TARGET.toDouble()
         val threshold = HerinHypo.threshold(preferences.get(HerinStringKey.HypoThreshold))
         val horizon = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         val found = HerinHypo.compute(now, history, profileTarget, mode, maxTarget, horizonMinutes = horizon, thresholdMgdl = threshold)
@@ -304,7 +304,7 @@ class HerinPlugin(
             if (now >= nextRetryAt) retryPending(now)
             return
         }
-        if (cycleStart != 0L && now - cycleStart < HerinFrequency.ms(preferences.get(HerinStringKey.Frequency))) return
+        if (cycleStart != 0L && now - cycleStart < HerinFrequency.DOSE_CYCLE_MS) return
         // The turn is used up only when the cycle could really be evaluated (fresh data there).
         val plan = plan(now)
         if (plan.usedUp) cycleStart = now

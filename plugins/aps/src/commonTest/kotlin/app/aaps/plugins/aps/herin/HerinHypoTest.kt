@@ -106,13 +106,8 @@ class HerinHypoTest {
         assertNull(run(emptyList()))
     }
 
-    @Test fun `cap setting - 160, 170 or 180, default 180`() {
-        assertEquals(180.0, HerinHypo.maxTarget(null))
-        assertEquals(180.0, HerinHypo.maxTarget("abc"))
-        assertEquals(180.0, HerinHypo.maxTarget("150"))
-        assertEquals(160.0, HerinHypo.maxTarget("160"))
-        assertEquals(170.0, HerinHypo.maxTarget("170"))
-        assertEquals(180.0, HerinHypo.maxTarget("180"))
+    @Test fun `cap is fixed at 160`() {
+        assertEquals(160, HerinHypo.DEFAULT_MAX_TARGET)
     }
 
     @Test fun `X is capped at the chosen cap`() {
@@ -173,10 +168,7 @@ class HerinHypoTest {
         assertEquals("", HerinHypo.format(null))
     }
 
-    @Test fun `hypo frequency has its own default and the same list`() {
-        assertEquals(10, HerinFrequency.minutes(null, HerinFrequency.HYPO_DEFAULT_MIN))
-        assertEquals(10 * 60_000L, HerinFrequency.hypoMs("x"))
-        assertEquals(15 * 60_000L, HerinFrequency.hypoMs("15"))
-        assertEquals(10 * 60_000L, HerinFrequency.hypoMs("1"))
+    @Test fun `hypo search cycle is fixed at 6 minutes`() {
+        assertEquals(6 * 60_000L, HerinFrequency.HYPO_CYCLE_MS)
     }
 }

@@ -91,16 +91,14 @@ object HerinFrequency {
     /** The hypo prevention search: 5 minutes is fine there, it does not send anything to the pump. */
     val OPTIONS = listOf(5, 10, 15, 20, 30, 60)
 
-    /** The dose cycle: no 5 minutes, it would send a command to the pump for amounts too small to matter. */
-    val DOSE_OPTIONS = listOf(10, 15, 20, 30, 60)
+    /** The dose cycle is fixed, no setting: 9 minutes, so it does not fall on the 5-minute turn of the base algorithm. */
+    const val DOSE_CYCLE_MS = 9 * 60_000L
     const val DEFAULT_MIN = 20
 
-    /** The hypo prevention is looked at more often than the dose: its own default. */
-    const val HYPO_DEFAULT_MIN = 10
+    /** The dynamic temp target search is fixed, no setting: 6 minutes, so it never runs at the same time as the dose cycle (9 min). */
+    const val HYPO_CYCLE_MS = 6 * 60_000L
 
     fun minutes(id: String?, default: Int = DEFAULT_MIN): Int = id?.toIntOrNull()?.takeIf { it in OPTIONS } ?: default
-    fun ms(id: String?): Long = (id?.toIntOrNull()?.takeIf { it in DOSE_OPTIONS } ?: DEFAULT_MIN) * 60_000L
-    fun hypoMs(id: String?): Long = minutes(id, HYPO_DEFAULT_MIN) * 60_000L
 }
 
 /**
