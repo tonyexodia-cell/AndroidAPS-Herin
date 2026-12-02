@@ -133,8 +133,9 @@ class HerinCalculatorTest {
         d: Double = 130.0,
         target: Double = 100.0,
         isf: Double = 50.0,
-        minBg: Double = 120.0
-    ) = HerinCalculator.compute(now, glucose, trend, steady(d), target, isf, iob, HerinMode.SAME_WEEKDAY, utc, minBg)
+        minBg: Double = 120.0,
+        pct: Double = 100.0
+    ) = HerinCalculator.compute(now, glucose, trend, steady(d), target, isf, iob, HerinMode.SAME_WEEKDAY, utc, minBg, dosePercent = pct)
 
     @Test fun `formula - flat trend, no IOB - H is the whole G`() {
         // D=130, target 100 -> E=30, ISF 50 -> G=0.6, H=G (no division)
@@ -205,22 +206,30 @@ class HerinCalculatorTest {
         fun at(hours: Int) = listOf(1, 2, 3).map { w -> HerinGlucose(now + hours * hour - w * week, 140.0) }
         // readings placed around now + 4 h
         val h4 = at(4)
-        assertEquals(140.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 4))
-        assertEquals(0.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 3))
-        assertEquals(0.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 2))
-        assertEquals(140.0, HerinCalculator.computeD(now, at(2), HerinMode.SAME_WEEKDAY, utc, 2))
+        assertEquals(140.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 240))
+        assertEquals(0.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 180))
+        assertEquals(0.0, HerinCalculator.computeD(now, h4, HerinMode.SAME_WEEKDAY, utc, 120))
+        assertEquals(140.0, HerinCalculator.computeD(now, at(2), HerinMode.SAME_WEEKDAY, utc, 120))
         // default is 3
         assertEquals(140.0, HerinCalculator.computeD(now, at(3), HerinMode.SAME_WEEKDAY, utc))
     }
 
-    @Test fun `horizon setting - 2, 3 or 4, default 3`() {
-        assertEquals(listOf(2, 3, 4), HerinHorizon.OPTIONS)
-        assertEquals(3, HerinHorizon.hours(null))
-        assertEquals(3, HerinHorizon.hours("abc"))
-        assertEquals(3, HerinHorizon.hours("1"))
-        assertEquals(3, HerinHorizon.hours("5"))
-        assertEquals(2, HerinHorizon.hours("2"))
-        assertEquals(4, HerinHorizon.hours("4"))
+    @Test fun `horizon - 2 h 45 looks at now plus 165 minutes`() {
+        val h = listOf(1, 2, 3).map { w -> HerinGlucose(now + 165 * min - w * week, 150.0) }
+        assertEquals(150.0, HerinCalculator.computeD(now, h, HerinMode.SAME_WEEKDAY, utc, 165))
+        assertEquals(0.0, HerinCalculator.computeD(now, h, HerinMode.SAME_WEEKDAY, utc, 180))
+    }
+
+    @Test fun `horizon setting - 2 h, 2 h 45, 3 h or 4 h, default 3 h`() {
+        assertEquals(listOf("2", "2.75", "3", "4"), HerinHorizon.OPTIONS.keys.toList())
+        assertEquals(180, HerinHorizon.minutes(null))
+        assertEquals(180, HerinHorizon.minutes("abc"))
+        assertEquals(180, HerinHorizon.minutes("1"))
+        assertEquals(180, HerinHorizon.minutes("5"))
+        assertEquals(120, HerinHorizon.minutes("2"))
+        assertEquals(165, HerinHorizon.minutes("2.75"))
+        assertEquals(180, HerinHorizon.minutes("3"))
+        assertEquals(240, HerinHorizon.minutes("4"))
     }
 
     @Test fun `minimum glucose is a setting from 80 to 160`() {
@@ -269,5 +278,27 @@ class HerinCalculatorTest {
         assertEquals(0.0, HerinCalculator.roundNearest(0.02, 0.05), 1e-9)
         assertEquals(0.0, HerinCalculator.roundNearest(0.0, 0.05), 1e-9)
         assertEquals(0.0, HerinCalculator.roundNearest(0.5, 0.0), 1e-9)
+    }
+
+    @Test fun `dose percentage is applied on G before trend and IOB`() {
+        assertEquals(0.6, calc(pct = 100.0).units, 1e-9)
+        assertEquals(0.3, calc(pct = 50.0).units, 1e-9)
+        assertEquals(1.8, calc(pct = 300.0).units, 1e-9)
+        assertEquals(0.0, calc(pct = 0.0).units, 1e-9)
+        assertFalse(calc(pct = 0.0).deliver)
+        // 0.3 + 1/3 x 0.3 - 0.1
+        assertEquals(0.3, calc(pct = 50.0, trend = TrendArrow.FORTY_FIVE_UP, iob = 0.1).units, 1e-9)
+    }
+
+    @Test fun `dose percentage text is read, clamped to the range or falls back to 100`() {
+        assertEquals(50.0, HerinDosePercent.percent("50"), 1e-9)
+        assertEquals(62.5, HerinDosePercent.percent("62,5"), 1e-9)
+        assertEquals(0.0, HerinDosePercent.percent("0"), 1e-9)
+        assertEquals(300.0, HerinDosePercent.percent(" 300 "), 1e-9)
+        assertEquals(100.0, HerinDosePercent.percent("301"))
+        assertEquals(100.0, HerinDosePercent.percent("-5"))
+        assertEquals(100.0, HerinDosePercent.percent("abc"))
+        assertEquals(100.0, HerinDosePercent.percent(""))
+        assertEquals(100.0, HerinDosePercent.percent(null))
     }
 }

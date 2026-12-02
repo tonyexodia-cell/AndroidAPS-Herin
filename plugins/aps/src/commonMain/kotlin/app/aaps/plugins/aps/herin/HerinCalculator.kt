@@ -50,13 +50,17 @@ data class HerinResult(
     val deliver: Boolean get() = units > 0.0
 }
 
-/** How far ahead Hérin looks: C = now + N hours. Used for D and for the hypo prevention. 2, 3 or 4, 3 by default. */
+/**
+ * How far ahead Hérin looks: C = now + N minutes. Used for D and for the hypo prevention. The setting is named after the
+ * insulin: Apidra 2 h, Lyumjev / Fiasp 2 h 45, NovoRapid / Humalog / Aspart 3 h (default), regular insulin 4 h.
+ * The ids are the ones stored since the setting was in hours ("2", "3", "4"), plus "2.75".
+ */
 object HerinHorizon {
 
-    val OPTIONS = listOf(2, 3, 4)
-    const val DEFAULT_HOURS = 3
+    val OPTIONS: Map<String, Int> = linkedMapOf("2" to 120, "2.75" to 165, "3" to 180, "4" to 240)
+    const val DEFAULT_MINUTES = 180
 
-    fun hours(id: String?): Int = id?.toIntOrNull()?.takeIf { it in OPTIONS } ?: DEFAULT_HOURS
+    fun minutes(id: String?): Int = OPTIONS[id?.trim()] ?: DEFAULT_MINUTES
 }
 
 /** The glucose under which Hérin delivers nothing: a setting from 80 to 160 mg/dL by 10, 120 by default. */
@@ -66,6 +70,19 @@ object HerinMinBg {
     const val DEFAULT_MGDL = 120
 
     fun mgdl(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in OPTIONS } ?: DEFAULT_MGDL).toDouble()
+}
+
+/** Percentage of the dose Hérin delivers: a free number from 0 to 300, 100 by default. Anything else falls back to 100. */
+object HerinDosePercent {
+
+    const val MIN = 0.0
+    const val MAX = 300.0
+    const val DEFAULT = 100.0
+
+    fun percent(text: String?): Double {
+        val v = text?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: return DEFAULT
+        return if (v.isFinite() && v in MIN..MAX) v else DEFAULT
+    }
 }
 
 /** How often a Hérin cycle runs. One answer in the settings, from a fixed list (never 0 or 1 minute). */
@@ -136,11 +153,11 @@ object HerinCalculator {
         history: List<HerinGlucose>,
         mode: HerinMode,
         zone: TimeZone = TimeZone.currentSystemDefault(),
-        horizonHours: Int = HerinHorizon.DEFAULT_HOURS
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES
     ): List<Double> {
         // Both modes: the values of the two, one after the other. D and the hypo prevention do not use this: they calculate each mode apart.
-        if (mode == HerinMode.BOTH) return periodValues(now, history, HerinMode.ALL_DAYS, zone, horizonHours) + periodValues(now, history, HerinMode.SAME_WEEKDAY, zone, horizonHours)
-        return periodSamples(now, history, mode, zone, horizonHours).map { it.second }
+        if (mode == HerinMode.BOTH) return periodValues(now, history, HerinMode.ALL_DAYS, zone, horizonMinutes) + periodValues(now, history, HerinMode.SAME_WEEKDAY, zone, horizonMinutes)
+        return periodSamples(now, history, mode, zone, horizonMinutes).map { it.second }
     }
 
     /** Number of periods of a mode: 30 days, or 8 weeks. */
@@ -155,9 +172,9 @@ object HerinCalculator {
         history: List<HerinGlucose>,
         mode: HerinMode,
         zone: TimeZone = TimeZone.currentSystemDefault(),
-        horizonHours: Int = HerinHorizon.DEFAULT_HOURS
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES
     ): List<Pair<Int, Double>> {
-        val c = Instant.fromEpochMilliseconds(now).plus(horizonHours, DateTimeUnit.HOUR, zone)
+        val c = Instant.fromEpochMilliseconds(now).plus(horizonMinutes, DateTimeUnit.MINUTE, zone)
         val samples = mutableListOf<Pair<Int, Double>>()
         val periods = periodCount(mode)
         val unit = if (mode == HerinMode.SAME_WEEKDAY) DateTimeUnit.WEEK else DateTimeUnit.DAY
@@ -177,16 +194,16 @@ object HerinCalculator {
         history: List<HerinGlucose>,
         mode: HerinMode,
         zone: TimeZone = TimeZone.currentSystemDefault(),
-        horizonHours: Int = HerinHorizon.DEFAULT_HOURS
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES
     ): Double {
         if (mode == HerinMode.BOTH) {
             // Each mode apart, then the average. A mode with too few values gives 0 and is left out; both empty: 0.
             val parts = listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY)
-                .map { computeD(now, history, it, zone, horizonHours) }
+                .map { computeD(now, history, it, zone, horizonMinutes) }
                 .filter { it > 0.0 }
             return if (parts.isEmpty()) 0.0 else parts.sum() / parts.size
         }
-        val values = periodValues(now, history, mode, zone, horizonHours).toMutableList()
+        val values = periodValues(now, history, mode, zone, horizonMinutes).toMutableList()
         val minValues = if (mode == HerinMode.ALL_DAYS) MIN_VALUES_ALL_DAYS else MIN_VALUES_WEEKDAY
         if (values.size < minValues) return 0.0
         values.sort()
@@ -218,7 +235,7 @@ object HerinCalculator {
      * @param trend the trend of that same reading
      * @param targetMgdl target, or the temporary target when one is active
      * @param isfMgdl insulin sensitivity in mg/dL per unit
-     * @param horizonHours C = now + this many hours (setting: 2, 3 or 4)
+     * @param horizonMinutes C = now + this many minutes (setting: 120, 165, 180 or 240)
      * @param minBgMgdl under this current glucose nothing is delivered (setting, 120 by default)
      * @param iobUnits Hérin's own IOB in units (its boluses only). A negative value is counted as 0.
      */
@@ -233,7 +250,8 @@ object HerinCalculator {
         mode: HerinMode,
         zone: TimeZone = TimeZone.currentSystemDefault(),
         minBgMgdl: Double = MIN_BG_MGDL,
-        horizonHours: Int = HerinHorizon.DEFAULT_HOURS
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES,
+        dosePercent: Double = HerinDosePercent.DEFAULT
     ): HerinResult {
         if (glucose == null || trend == null || trend == TrendArrow.NONE) return HerinResult(0.0, "Données absentes", dataIssue = true)
         if (now - glucose.timestamp >= FRESH_MS) return HerinResult(0.0, "Données périmées (10 min ou plus)", dataIssue = true)
@@ -241,16 +259,17 @@ object HerinCalculator {
         if (!iobUnits.isFinite()) return HerinResult(0.0, "IA invalide", dataIssue = true)
         if (glucose.mgdl < minBgMgdl) return HerinResult(0.0, "Glycémie < ${minBgMgdl.toInt()} : H = 0")
 
-        val d = computeD(now, history, mode, zone, horizonHours)
+        val d = computeD(now, history, mode, zone, horizonMinutes)
         val e = max(0.0, d - targetMgdl)
         val f = 1.0 / isfMgdl
-        val g = f * e
+        // The percentage is applied on G, before the trend share and before IA-H is taken off.
+        val g = f * e * (dosePercent / 100.0)
         val k = trendCoefficient(trend)
         val iob = max(0.0, iobUnits)
         // H = G - IA-H + k x G, never below 0. Two fast arrows down: k = -1, so H = 0.
         val h = max(0.0, g + k * g - iob)
         val why = if (g > 0.0 && h == 0.0) " (l'IA de Hérin couvre déjà G, ou tendance fortement descendante)" else ""
-        return HerinResult(h, "D=$d E=$e G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
+        return HerinResult(h, "D=$d E=$e dose=${dosePercent}% G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
     }
 
     /**

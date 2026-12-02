@@ -160,8 +160,8 @@ class HerinHypoTest {
     @Test fun `hypo search follows the horizon setting`() {
         val four = 4L * 60 * 60 * 1000
         val h = listOf(1, 2).map { HerinGlucose(now + four - it * day, 60.0) }
-        assertNotNull(HerinHypo.compute(now, h, 100.0, HerinMode.ALL_DAYS, 180.0, utc, horizonHours = 4))
-        assertNull(HerinHypo.compute(now, h, 100.0, HerinMode.ALL_DAYS, 180.0, utc, horizonHours = 3))
+        assertNotNull(HerinHypo.compute(now, h, 100.0, HerinMode.ALL_DAYS, 180.0, utc, horizonMinutes = 240))
+        assertNull(HerinHypo.compute(now, h, 100.0, HerinMode.ALL_DAYS, 180.0, utc, horizonMinutes = 180))
     }
 
     @Test fun `window text round trip`() {

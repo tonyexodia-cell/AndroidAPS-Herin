@@ -119,7 +119,7 @@ class HerinPlugin(
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "herin_settings",
         title = TextRef.Literal("Hérin"),
-        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoFrequency, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps),
+        items = listOf(HerinStringKey.DMode, HerinStringKey.Frequency, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DosePercent, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoFrequency, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps),
         icon = pluginDescription.icon
     )
 
@@ -244,8 +244,8 @@ class HerinPlugin(
             .map { HerinGlucose(it.timestamp, it.value) }
         val maxTarget = HerinHypo.maxTarget(preferences.get(HerinStringKey.HypoMaxTarget))
         val threshold = HerinHypo.threshold(preferences.get(HerinStringKey.HypoThreshold))
-        val horizon = HerinHorizon.hours(preferences.get(HerinStringKey.Horizon))
-        val found = HerinHypo.compute(now, history, profileTarget, mode, maxTarget, horizonHours = horizon, thresholdMgdl = threshold)
+        val horizon = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        val found = HerinHypo.compute(now, history, profileTarget, mode, maxTarget, horizonMinutes = horizon, thresholdMgdl = threshold)
         if (found == null) {
             aapsLogger.debug(LTag.APS, "Hérin prévention hypos : aucune hypo à l'heure C, rien à faire")
             return window
@@ -253,11 +253,11 @@ class HerinPlugin(
         val running = window != null && window.end - now > 2 * interval
         // The same target is already held for long enough: nothing to replace.
         if (window != null && running && abs(window.x - found.x) < HerinHypo.SAME_TARGET_TOLERANCE) return window
-        val fresh = HerinHypoWindow(end = now + T.hours(horizon.toLong()).msecs(), x = found.x, ownTimestamp = if (running) (window?.ownTimestamp ?: 0L) else 0L)
+        val fresh = HerinHypoWindow(end = now + T.mins(horizon.toLong()).msecs(), x = found.x, ownTimestamp = if (running) (window?.ownTimestamp ?: 0L) else 0L)
         saveWindow(fresh)
         aapsLogger.debug(
             LTag.APS,
-            "Hérin prévention hypos : ${found.count} hypos, Z=${found.z} Y=${found.y} X=${found.x} cible temporaire de ${horizon} h (mode ${mode.id})"
+            "Hérin prévention hypos : ${found.count} hypos, Z=${found.z} Y=${found.y} X=${found.x} cible temporaire de ${horizon} min (mode ${mode.id})"
         )
         return fresh
     }
@@ -275,14 +275,14 @@ class HerinPlugin(
         if (active != null && !own) return
         if (own && active != null && abs(active.lowTarget - window.x) < 0.5 && active.timestamp + active.duration >= window.end - HerinHypo.MIN_TARGET_MS) return
         val duration = window.end - now
-        val tt = TT(timestamp = now, reason = TT.Reason.HYPOGLYCEMIA, highTarget = window.x, lowTarget = window.x, duration = duration)
+        val tt = TT(timestamp = now, reason = TT.Reason.CUSTOM, highTarget = window.x, lowTarget = window.x, duration = duration)
         persistenceLayer.insertAndCancelCurrentTemporaryTarget(
             temporaryTarget = tt,
             action = Action.TT,
             source = Sources.Loop,
             note = "Hérin : prévention des hypos",
             listValues = listOf(
-                ValueWithUnit.TETTReason(TT.Reason.HYPOGLYCEMIA),
+                ValueWithUnit.TETTReason(TT.Reason.CUSTOM),
                 ValueWithUnit.Mgdl(window.x),
                 ValueWithUnit.Minute(duration.milliseconds.inWholeMinutes.toInt())
             )
@@ -382,7 +382,8 @@ class HerinPlugin(
             iobUnits = herinIob(now, profile.iCfg.dia),
             mode = mode,
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
-            horizonHours = HerinHorizon.hours(preferences.get(HerinStringKey.Horizon))
+            horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon)),
+            dosePercent = HerinDosePercent.percent(preferences.get(HerinStringKey.DosePercent))
         )
         val used = !result.dataIssue
         if (!result.deliver) {

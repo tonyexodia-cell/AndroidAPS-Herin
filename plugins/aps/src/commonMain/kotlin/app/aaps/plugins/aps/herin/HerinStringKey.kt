@@ -3,6 +3,7 @@ package app.aaps.plugins.aps.herin
 import app.aaps.core.keys.PreferenceType
 import app.aaps.core.keys.interfaces.BooleanPreferenceKey
 import app.aaps.core.keys.interfaces.StringPreferenceKey
+import app.aaps.core.keys.interfaces.StringValidator
 import app.aaps.core.keys.interfaces.TextRef
 
 /**
@@ -23,6 +24,7 @@ enum class HerinStringKey(
     HypoThreshold("herin_hypo_threshold", "80"),
     MinBg("herin_min_bg", "120"),
     Horizon("herin_horizon_hours", "3"),
+    DosePercent("herin_dose_percent", "100"),
     HypoState("herin_hypo_state", "");
 
     override val title: TextRef
@@ -36,6 +38,7 @@ enum class HerinStringKey(
                 HypoThreshold -> "Prévention des hypos : seuil d'hypoglycémie"
                 MinBg     -> "Hérin : glycémie minimale pour livrer"
                 Horizon   -> "Hérin : heure de prévision (C)"
+                DosePercent -> "Hérin : pourcentage de dose (0 à 300 %)"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
             }
         )
@@ -48,11 +51,12 @@ enum class HerinStringKey(
             HypoMaxTarget -> TextRef.Literal("La cible temporaire de la prévention ne dépasse jamais cette valeur (mg/dL)")
             HypoThreshold -> TextRef.Literal("Une valeur passée sous ce seuil (mg/dL) compte comme une hypo")
             MinBg     -> TextRef.Literal("Sous cette glycémie actuelle (mg/dL), Hérin ne livre aucun bolus")
-            Horizon   -> TextRef.Literal("Heures devant maintenant où Hérin regarde l'historique : pour D et pour la prévention des hypos")
+            Horizon   -> TextRef.Literal("Temps devant maintenant où Hérin regarde l'historique, choisi selon ton insuline : pour D et pour la prévention des hypos")
+            DosePercent -> TextRef.Literal("Part de G livrée avant la tendance et l'IA de Hérin : 100 = dose normale, 0 = Hérin ne livre rien")
             HypoState -> null
         }
     override val preferenceType: PreferenceType
-        get() = if (this == Ledger || this == HypoState) PreferenceType.TEXT_FIELD else PreferenceType.LIST
+        get() = if (this == Ledger || this == HypoState || this == DosePercent) PreferenceType.TEXT_FIELD else PreferenceType.LIST
     override val isPassword: Boolean = false
     override val isPin: Boolean = false
 
@@ -63,6 +67,13 @@ enum class HerinStringKey(
     // The frequency of the hypo prevention is only shown while its switch is on.
     override val dependency: BooleanPreferenceKey?
         get() = if (this == HypoFrequency || this == HypoMaxTarget || this == HypoThreshold) HerinBooleanKey.HypoPrevention else null
+
+    override val validator: StringValidator
+        get() = if (this == DosePercent) StringValidator { value ->
+            val v = value.trim().replace(',', '.').toDoubleOrNull()
+            if (v != null && v.isFinite() && v in HerinDosePercent.MIN..HerinDosePercent.MAX) StringValidator.ValidationResult.VALID
+            else StringValidator.ValidationResult.invalid("Entre 0 et 300")
+        } else StringValidator.NONE
 
     // Not named in the constructor: `entries` is already the list of this enum's values in Kotlin.
     override val entries: Map<String, TextRef>
@@ -78,7 +89,16 @@ enum class HerinStringKey(
             HypoMaxTarget -> HerinHypo.MAX_TARGET_OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
             HypoThreshold -> HerinHypo.THRESHOLD_OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
             MinBg     -> HerinMinBg.OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
-            Horizon   -> HerinHorizon.OPTIONS.associate { it.toString() to TextRef.Literal("Maintenant + $it h") }
-            Ledger, HypoState -> emptyMap()
+            Horizon   -> HerinHorizon.OPTIONS.keys.associateWith {
+                TextRef.Literal(
+                    when (it) {
+                        "2"    -> "Apidra : maintenant + 2 h"
+                        "2.75" -> "Lyumjev, Fiasp : maintenant + 2 h 45"
+                        "3"    -> "NovoRapid, Humalog, Aspart : maintenant + 3 h"
+                        else   -> "Umuline Rapide, Actrapid : maintenant + 4 h"
+                    }
+                )
+            }
+            Ledger, HypoState, DosePercent -> emptyMap()
         }
 }

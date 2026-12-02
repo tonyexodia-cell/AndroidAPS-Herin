@@ -224,8 +224,7 @@ class BolusWizard(
         insulinFromCOB = if (useCob) (cob / ic) else 0.0
 
         // Insulin from IOB calculation
-        // Test: the wizard counts the IOB the base algorithm sees, without Hérin's boluses.
-        val bolusIob = iobCobCalculator.calculateIobFromBolusExcludingHerin().round()
+        val bolusIob = iobCobCalculator.calculateIobFromBolus().round()
         val basalIob = iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round()
 
         insulinFromBolusIOB = if (includeBolusIOB) bolusIob.iob else 0.0

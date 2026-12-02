@@ -18,7 +18,7 @@ data class HerinHypoWindow(val end: Long, val x: Double, val ownTimestamp: Long)
  * (same weekday over 8 weeks, or every day over 30 days), one value per period like D. The values under
  * the threshold (setting: 80, 85, 90, 95 or 100, 80 by default) are the hypos. With at least one: Y = the sum of (threshold - each hypo),
  * X = profile target + Y, never above the cap setting (160, 170 or 180). Hérin then holds a temporary target at X for
- * the horizon setting (2, 3 or 4 h). Nothing here delivers insulin.
+ * the horizon setting (2 h, 2 h 45, 3 h or 4 h). Nothing here delivers insulin.
  */
 object HerinHypo {
 
@@ -48,12 +48,12 @@ object HerinHypo {
         mode: HerinMode,
         maxTargetMgdl: Double = DEFAULT_MAX_TARGET.toDouble(),
         zone: TimeZone = TimeZone.currentSystemDefault(),
-        horizonHours: Int = HerinHorizon.DEFAULT_HOURS,
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES,
         thresholdMgdl: Double = THRESHOLD_MGDL
     ): HerinHypoResult? {
         // Each mode apart. Both modes: the average of the Y of the modes that found a hypo (a mode with none is left out).
         val modes = if (mode == HerinMode.BOTH) listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY) else listOf(mode)
-        val parts = modes.mapNotNull { hypoPart(now, history, it, zone, horizonHours, thresholdMgdl) }
+        val parts = modes.mapNotNull { hypoPart(now, history, it, zone, horizonMinutes, thresholdMgdl) }
         if (parts.isEmpty()) return null
         val z = parts.minOf { it.z }
         val y = parts.sumOf { it.y } / parts.size
@@ -71,10 +71,10 @@ object HerinHypo {
         history: List<HerinGlucose>,
         mode: HerinMode,
         zone: TimeZone,
-        horizonHours: Int,
+        horizonMinutes: Int,
         thresholdMgdl: Double
     ): Part? {
-        val hypos = HerinCalculator.periodSamples(now, history, mode, zone, horizonHours).filter { it.second < thresholdMgdl }
+        val hypos = HerinCalculator.periodSamples(now, history, mode, zone, horizonMinutes).filter { it.second < thresholdMgdl }
         if (hypos.isEmpty()) return null
         // Each hypo counts for its age: the most recent period weighs 1, the oldest 1 / number of periods
         // (30 days: yesterday 30/30 ... 30 days ago 1/30; 8 weeks: last week 8/8 ... 8 weeks ago 1/8).
