@@ -134,8 +134,9 @@ class HerinCalculatorTest {
         target: Double = 100.0,
         isf: Double = 50.0,
         minBg: Double = 120.0,
-        pct: Double = 100.0
-    ) = HerinCalculator.compute(now, glucose, trend, steady(d), target, isf, iob, HerinMode.SAME_WEEKDAY, utc, minBg, dosePercent = pct)
+        level: Double = 50.0,
+        history: List<HerinGlucose> = steady(d)
+    ) = HerinCalculator.compute(now, glucose, trend, history, target, isf, iob, HerinMode.SAME_WEEKDAY, utc, minBg, dLevel = level)
 
     @Test fun `formula - flat trend, no IOB - H is the whole G`() {
         // D=130, target 100 -> E=30, ISF 50 -> G=0.6, H=G (no division)
@@ -271,25 +272,41 @@ class HerinCalculatorTest {
         assertEquals(0.0, HerinCalculator.roundNearest(0.5, 0.0), 1e-9)
     }
 
-    @Test fun `dose percentage is applied on G before trend and IOB`() {
-        assertEquals(0.6, calc(pct = 100.0).units, 1e-9)
-        assertEquals(0.3, calc(pct = 50.0).units, 1e-9)
-        assertEquals(1.8, calc(pct = 300.0).units, 1e-9)
-        assertEquals(0.0, calc(pct = 0.0).units, 1e-9)
-        assertFalse(calc(pct = 0.0).deliver)
-        // 0.3 - 0.1
-        assertEquals(0.2, calc(pct = 50.0, trend = TrendArrow.FORTY_FIVE_UP, iob = 0.1).units, 1e-9)
+    @Test fun `D level - 50 is the median, 0 the lowest, 100 the highest`() {
+        // weeks 1..4: 110, 130, 150, 170 -> median 140
+        val h = listOf(at(1, 110.0), at(2, 130.0), at(3, 150.0), at(4, 170.0))
+        fun d(level: Double) = HerinCalculator.computeD(now, h, HerinMode.SAME_WEEKDAY, utc, level = level)
+        assertEquals(140.0, d(50.0), 1e-9)
+        assertEquals(110.0, d(0.0), 1e-9)
+        assertEquals(170.0, d(100.0), 1e-9)
+        // between the neighbours: 25 % is at 0.75 of the way up, 110 + 0.75 x 20
+        assertEquals(125.0, d(25.0), 1e-9)
+        assertEquals(155.0, d(75.0), 1e-9)
     }
 
-    @Test fun `dose percentage text is read, clamped to the range or falls back to 100`() {
-        assertEquals(50.0, HerinDosePercent.percent("50"), 1e-9)
-        assertEquals(62.5, HerinDosePercent.percent("62,5"), 1e-9)
-        assertEquals(0.0, HerinDosePercent.percent("0"), 1e-9)
-        assertEquals(300.0, HerinDosePercent.percent(" 300 "), 1e-9)
-        assertEquals(100.0, HerinDosePercent.percent("301"))
-        assertEquals(100.0, HerinDosePercent.percent("-5"))
-        assertEquals(100.0, HerinDosePercent.percent("abc"))
-        assertEquals(100.0, HerinDosePercent.percent(""))
-        assertEquals(100.0, HerinDosePercent.percent(null))
+    @Test fun `D level - odd count, 50 is the middle value`() {
+        val h = listOf(at(1, 110.0), at(2, 130.0), at(3, 190.0))
+        assertEquals(130.0, HerinCalculator.computeD(now, h, HerinMode.SAME_WEEKDAY, utc), 1e-9)
+        assertEquals(190.0, HerinCalculator.computeD(now, h, HerinMode.SAME_WEEKDAY, utc, level = 100.0), 1e-9)
+    }
+
+    @Test fun `D level changes the dose through D`() {
+        val h = listOf(at(1, 110.0), at(2, 130.0), at(3, 150.0))
+        assertEquals(0.6, calc(history = h, level = 50.0).units, 1e-9)   // D 130 -> E 30 -> G 0.6
+        assertEquals(1.0, calc(history = h, level = 100.0).units, 1e-9)  // D 150 -> E 50 -> G 1.0
+        assertEquals(0.2, calc(history = h, level = 0.0).units, 1e-9)    // D 110 -> E 10 -> G 0.2
+    }
+
+    @Test fun `D level text is read or falls back to 50`() {
+        assertEquals(50.0, HerinDLevel.level("50"), 1e-9)
+        assertEquals(62.5, HerinDLevel.level("62,5"), 1e-9)
+        assertEquals(0.0, HerinDLevel.level("0"), 1e-9)
+        assertEquals(100.0, HerinDLevel.level(" 100 "), 1e-9)
+        assertEquals(50.0, HerinDLevel.level("101"))
+        assertEquals(50.0, HerinDLevel.level("300"))
+        assertEquals(50.0, HerinDLevel.level("-5"))
+        assertEquals(50.0, HerinDLevel.level("abc"))
+        assertEquals(50.0, HerinDLevel.level(""))
+        assertEquals(50.0, HerinDLevel.level(null))
     }
 }

@@ -72,16 +72,28 @@ object HerinMinBg {
     fun mgdl(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in OPTIONS } ?: DEFAULT_MGDL).toDouble()
 }
 
-/** Percentage of the dose Hérin delivers: a free number from 0 to 300, 100 by default. Anything else falls back to 100. */
-object HerinDosePercent {
+/**
+ * Level of D: the percentile taken in the past values of each mode. 50 (default) is the median, 0 the lowest value,
+ * 100 the highest. A free number from 0 to 100; anything else falls back to 50.
+ */
+object HerinDLevel {
 
     const val MIN = 0.0
-    const val MAX = 300.0
-    const val DEFAULT = 100.0
+    const val MAX = 100.0
+    const val DEFAULT = 50.0
 
-    fun percent(text: String?): Double {
+    fun level(text: String?): Double {
         val v = text?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: return DEFAULT
         return if (v.isFinite() && v in MIN..MAX) v else DEFAULT
+    }
+
+    /** Percentile of [sorted] values (ascending, not empty), linear between neighbours. 50 gives exactly the median. */
+    fun percentile(sorted: List<Double>, level: Double): Double {
+        if (sorted.size == 1) return sorted[0]
+        val pos = level / 100.0 * (sorted.size - 1)
+        val low = kotlin.math.floor(pos).toInt().coerceIn(0, sorted.size - 1)
+        val high = kotlin.math.ceil(pos).toInt().coerceIn(0, sorted.size - 1)
+        return sorted[low] + (sorted[high] - sorted[low]) * (pos - low)
     }
 }
 
@@ -113,7 +125,8 @@ object HerinFrequency {
  * A = base AAPS algorithm (not touched). B = now. C = B + N h (N = 2, 3 or 4 in the settings, 3 by default).
  * D = median of the glucose values closest to C (±10 min), one per period, in the mode chosen in the settings:
  * the last 30 days, or the same weekday over the last 8 weeks. Too few values: D is 0, nothing is delivered.
- * E = max(0, D - target). F = 1 / ISF. G = F * E (trend rule). H = max(0, G - IOB-H).
+ * E = max(0, D - target). F = 1 / ISF. G = F * E. H = max(0, G - IOB-H).
+ * D is the percentile chosen in the settings (50 = median, 0 = lowest value, 100 = highest).
  */
 object HerinCalculator {
 
@@ -192,12 +205,13 @@ object HerinCalculator {
         history: List<HerinGlucose>,
         mode: HerinMode,
         zone: TimeZone = TimeZone.currentSystemDefault(),
-        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES,
+        level: Double = HerinDLevel.DEFAULT
     ): Double {
         if (mode == HerinMode.BOTH) {
             // Each mode apart, then the average. A mode with too few values gives 0 and is left out; both empty: 0.
             val parts = listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY)
-                .map { computeD(now, history, it, zone, horizonMinutes) }
+                .map { computeD(now, history, it, zone, horizonMinutes, level) }
                 .filter { it > 0.0 }
             return if (parts.isEmpty()) 0.0 else parts.sum() / parts.size
         }
@@ -205,8 +219,7 @@ object HerinCalculator {
         val minValues = if (mode == HerinMode.ALL_DAYS) MIN_VALUES_ALL_DAYS else MIN_VALUES_WEEKDAY
         if (values.size < minValues) return 0.0
         values.sort()
-        val mid = values.size / 2
-        return if (values.size % 2 == 1) values[mid] else (values[mid - 1] + values[mid]) / 2.0
+        return HerinDLevel.percentile(values, level)
     }
 
     /**
@@ -245,7 +258,7 @@ object HerinCalculator {
         zone: TimeZone = TimeZone.currentSystemDefault(),
         minBgMgdl: Double = MIN_BG_MGDL,
         horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES,
-        dosePercent: Double = HerinDosePercent.DEFAULT
+        dLevel: Double = HerinDLevel.DEFAULT
     ): HerinResult {
         if (glucose == null || trend == null || trend == TrendArrow.NONE) return HerinResult(0.0, "Données absentes", dataIssue = true)
         if (now - glucose.timestamp >= FRESH_MS) return HerinResult(0.0, "Données périmées (10 min ou plus)", dataIssue = true)
@@ -253,17 +266,16 @@ object HerinCalculator {
         if (!iobUnits.isFinite()) return HerinResult(0.0, "IA invalide", dataIssue = true)
         if (glucose.mgdl < minBgMgdl) return HerinResult(0.0, "Glycémie < ${minBgMgdl.toInt()} : H = 0")
 
-        val d = computeD(now, history, mode, zone, horizonMinutes)
+        val d = computeD(now, history, mode, zone, horizonMinutes, dLevel)
         val e = max(0.0, d - targetMgdl)
         val f = 1.0 / isfMgdl
-        // The percentage is applied on G, before the trend share and before IA-H is taken off.
-        val g = f * e * (dosePercent / 100.0)
+        val g = f * e
         val k = trendCoefficient(trend)
         val iob = max(0.0, iobUnits)
         // H = G - IA-H, never below 0. Two fast arrows down: k = -1, so H = 0.
         val h = max(0.0, g + k * g - iob)
         val why = if (g > 0.0 && h == 0.0) " (l'IA de Hérin couvre déjà G, ou tendance fortement descendante)" else ""
-        return HerinResult(h, "D=$d E=$e ISF=${isfMgdl} dose=${dosePercent}% G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
+        return HerinResult(h, "D=$d E=$e ISF=${isfMgdl} niveau D=${dLevel}% G=$g IA-H=$iob coef=${trendLabel(k)} H=$h tendance=${trend.text}$why", d, e, g, iob)
     }
 
     /**

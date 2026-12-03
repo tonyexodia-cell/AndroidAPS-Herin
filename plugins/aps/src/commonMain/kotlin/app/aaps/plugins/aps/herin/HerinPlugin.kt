@@ -119,7 +119,7 @@ class HerinPlugin(
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "herin_settings",
         title = TextRef.Literal("Hérin"),
-        items = listOf(HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DosePercent, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps),
+        items = listOf(HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevel, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps),
         icon = pluginDescription.icon
     )
 
@@ -383,7 +383,7 @@ class HerinPlugin(
             mode = mode,
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
             horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon)),
-            dosePercent = HerinDosePercent.percent(preferences.get(HerinStringKey.DosePercent))
+            dLevel = HerinDLevel.level(preferences.get(HerinStringKey.DLevel))
         )
         val used = !result.dataIssue
         if (!result.deliver) {

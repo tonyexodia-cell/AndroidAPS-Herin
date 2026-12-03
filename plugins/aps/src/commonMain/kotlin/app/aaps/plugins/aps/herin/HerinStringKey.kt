@@ -21,7 +21,7 @@ enum class HerinStringKey(
     HypoThreshold("herin_hypo_threshold", "80"),
     MinBg("herin_min_bg", "120"),
     Horizon("herin_horizon_hours", "3"),
-    DosePercent("herin_dose_percent", "100"),
+    DLevel("herin_d_level", "50"),
     HypoState("herin_hypo_state", "");
 
     override val title: TextRef
@@ -32,7 +32,7 @@ enum class HerinStringKey(
                 HypoThreshold -> "Cible temp dynamique : seuil d'hypoglycémie"
                 MinBg     -> "Hérin : glycémie minimale pour livrer"
                 Horizon   -> "Quel est votre insuline (C)"
-                DosePercent -> "Hérin : pourcentage de dose (0 à 300 %)"
+                DLevel -> "Hérin : niveau de D (0 à 100 %)"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
             }
         )
@@ -43,11 +43,11 @@ enum class HerinStringKey(
             HypoThreshold -> TextRef.Literal("Une valeur passée sous ce seuil (mg/dL) compte comme une hypo")
             MinBg     -> TextRef.Literal("Sous cette glycémie actuelle (mg/dL), Hérin ne livre aucun bolus")
             Horizon   -> TextRef.Literal("Temps devant maintenant où Hérin regarde l'historique, choisi selon ton insuline : pour D et pour la prévention des hypos")
-            DosePercent -> TextRef.Literal("Part de G livrée avant la tendance et l'IA de Hérin : 100 = dose normale, 0 = Hérin ne livre rien")
+            DLevel -> TextRef.Literal("Hauteur de D dans l'historique : 50 = médiane (valeur normale), 100 = les valeurs les plus hautes (plus d'insuline), 0 = les plus basses (moins). Sans effet sur la cible temp dynamique")
             HypoState -> null
         }
     override val preferenceType: PreferenceType
-        get() = if (this == Ledger || this == HypoState || this == DosePercent) PreferenceType.TEXT_FIELD else PreferenceType.LIST
+        get() = if (this == Ledger || this == HypoState || this == DLevel) PreferenceType.TEXT_FIELD else PreferenceType.LIST
     override val isPassword: Boolean = false
     override val isPin: Boolean = false
 
@@ -60,10 +60,10 @@ enum class HerinStringKey(
         get() = if (this == HypoThreshold) HerinBooleanKey.HypoPrevention else null
 
     override val validator: StringValidator
-        get() = if (this == DosePercent) StringValidator { value ->
+        get() = if (this == DLevel) StringValidator { value ->
             val v = value.trim().replace(',', '.').toDoubleOrNull()
-            if (v != null && v.isFinite() && v in HerinDosePercent.MIN..HerinDosePercent.MAX) StringValidator.ValidationResult.VALID
-            else StringValidator.ValidationResult.invalid("Entre 0 et 300")
+            if (v != null && v.isFinite() && v in HerinDLevel.MIN..HerinDLevel.MAX) StringValidator.ValidationResult.VALID
+            else StringValidator.ValidationResult.invalid("Entre 0 et 100")
         } else StringValidator.NONE
 
     // Not named in the constructor: `entries` is already the list of this enum's values in Kotlin.
@@ -87,6 +87,6 @@ enum class HerinStringKey(
                     }
                 )
             }
-            Ledger, HypoState, DosePercent -> emptyMap()
+            Ledger, HypoState, DLevel -> emptyMap()
         }
 }
