@@ -297,16 +297,59 @@ class HerinCalculatorTest {
         assertEquals(0.2, calc(history = h, level = 0.0).units, 1e-9)    // D 110 -> E 10 -> G 0.2
     }
 
-    @Test fun `D level text is read or falls back to 50`() {
-        assertEquals(50.0, HerinDLevel.level("50"), 1e-9)
-        assertEquals(62.5, HerinDLevel.level("62,5"), 1e-9)
-        assertEquals(0.0, HerinDLevel.level("0"), 1e-9)
-        assertEquals(100.0, HerinDLevel.level(" 100 "), 1e-9)
-        assertEquals(50.0, HerinDLevel.level("101"))
-        assertEquals(50.0, HerinDLevel.level("300"))
-        assertEquals(50.0, HerinDLevel.level("-5"))
-        assertEquals(50.0, HerinDLevel.level("abc"))
-        assertEquals(50.0, HerinDLevel.level(""))
-        assertEquals(50.0, HerinDLevel.level(null))
+    @Test fun `D level slots are read by hour`() {
+        val t = "0-6:25, 6-12:40, 12-14:30, 14-24:25"
+        assertEquals(25.0, HerinDLevel.levelAtHour(t, 0), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour(t, 5), 1e-9)
+        assertEquals(40.0, HerinDLevel.levelAtHour(t, 6), 1e-9)
+        assertEquals(40.0, HerinDLevel.levelAtHour(t, 11), 1e-9)
+        assertEquals(30.0, HerinDLevel.levelAtHour(t, 12), 1e-9)
+        assertEquals(30.0, HerinDLevel.levelAtHour(t, 13), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour(t, 14), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour(t, 23), 1e-9)
+    }
+
+    @Test fun `D level hour without slot or bad text gives 25`() {
+        assertEquals(25.0, HerinDLevel.levelAtHour("6-12:40", 3), 1e-9)
+        assertEquals(40.0, HerinDLevel.levelAtHour("6-12:40", 7), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour("", 7), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour(null, 7), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour("abc", 7), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour("0-12:40, 6-18:60", 7), 1e-9)  // overlap: refused
+        assertEquals(25.0, HerinDLevel.levelAtHour("6-12:101", 7), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour("12-6:40", 7), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelAtHour("0-25:40", 7), 1e-9)
+        assertEquals(60.0, HerinDLevel.levelAtHour(" 6 - 12 : 60 % ", 7), 1e-9)
+        assertEquals(null, HerinDLevel.parse("6-12:40,"))
+        assertEquals(25.0, HerinDLevel.levelAtHour(HerinDLevel.DEFAULT_TEXT, 9), 1e-9)
+    }
+
+    @Test fun `D level slot is the one of C, not of now`() {
+        val utc = kotlinx.datetime.TimeZone.UTC
+        // now 10:00 UTC + 3 h = C at 13:00: the 12-14 slot, not the 6-12 slot of now
+        val now = kotlin.time.Instant.parse("2026-03-10T10:00:00Z").toEpochMilliseconds()
+        val t = "6-12:40, 12-14:30"
+        assertEquals(30.0, HerinDLevel.levelAt(t, now, 180, utc), 1e-9)
+        assertEquals(40.0, HerinDLevel.levelAt(t, now, 60, utc), 1e-9)
+    }
+
+    @Test fun `automatic level is a straight line from minimum glucose to 180`() {
+        assertEquals(0.0, HerinDLevel.levelOfMedian(100.0, 120.0), 1e-9)
+        assertEquals(0.0, HerinDLevel.levelOfMedian(120.0, 120.0), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelOfMedian(150.0, 120.0), 1e-9)
+        assertEquals(50.0, HerinDLevel.levelOfMedian(180.0, 120.0), 1e-9)
+        assertEquals(50.0, HerinDLevel.levelOfMedian(250.0, 120.0), 1e-9)
+        assertEquals(25.0, HerinDLevel.levelOfMedian(130.0, 80.0), 1e-9)   // 80 -> 0 %, 180 -> 50 %
+    }
+
+    @Test fun `automatic level uses the hour of C over the days and falls back with too few days`() {
+        val utc = kotlinx.datetime.TimeZone.UTC
+        val now = kotlin.time.Instant.parse("2026-03-10T10:00:00Z").toEpochMilliseconds()   // C at 13:00 with 3 h
+        fun day(d: Int, hour: Int, min: Int, v: Double) = HerinGlucose(now - d * 86_400_000L + (hour - 10) * 3_600_000L + min * 60_000L, v)
+        // 3 days with values in the 13 h hour (130, 150, 170 -> median 150), other hours ignored
+        val h = listOf(day(1, 13, 5, 130.0), day(1, 13, 50, 150.0), day(2, 13, 20, 170.0), day(3, 13, 0, 150.0), day(1, 12, 59, 400.0), day(1, 14, 0, 400.0))
+        assertEquals(25.0, HerinDLevel.autoLevel(now, h, HerinMode.ALL_DAYS, utc, 180, 120.0)!!, 1e-9)
+        // only 2 days with a value in the hour: no automatic level
+        assertEquals(null, HerinDLevel.autoLevel(now, h.take(3), HerinMode.ALL_DAYS, utc, 180, 120.0))
     }
 }

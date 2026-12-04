@@ -148,7 +148,7 @@ class HerinPlugin(
         key = "herin_settings",
         title = TextRef.Literal("Algorithme Hérin"),
         items = listOf(
-            HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevel,
+            HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
             HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
             smb.getPreferenceScreenContent()
         ),
@@ -404,6 +404,16 @@ class HerinPlugin(
         val tempTarget = persistenceLayer.getTemporaryTargetActiveAt(now)
         val target = tempTarget?.target() ?: profile.getTargetMgdl()
 
+        val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        val minBg = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg))
+        // Manual slots are always read: they are the level of the manual mode and the fallback of the automatic one.
+        val manualLevel = HerinDLevel.levelAt(preferences.get(HerinStringKey.DLevel), now, horizonMin)
+        val dLevel = if (preferences.get(HerinStringKey.DLevelMode) == "auto")
+            HerinDLevel.autoLevel(now, history, mode, horizonMinutes = horizonMin, minBgMgdl = minBg)
+                .also { aapsLogger.debug(LTag.APS, "Herin niveau D auto=${it ?: "pas assez de données, manuel"} manuel=$manualLevel") }
+                ?: manualLevel
+        else manualLevel
+
         val result = HerinCalculator.compute(
             now = now,
             glucose = HerinGlucose(last.timestamp, last.value),
@@ -415,7 +425,7 @@ class HerinPlugin(
             mode = mode,
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
             horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon)),
-            dLevel = HerinDLevel.level(preferences.get(HerinStringKey.DLevel))
+            dLevel = dLevel
         )
         val used = !result.dataIssue
         if (!result.deliver) {

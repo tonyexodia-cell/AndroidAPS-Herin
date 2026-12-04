@@ -21,7 +21,8 @@ enum class HerinStringKey(
     HypoThreshold("herin_hypo_threshold", "80"),
     MinBg("herin_min_bg", "120"),
     Horizon("herin_horizon_hours", "3"),
-    DLevel("herin_d_level", "50"),
+    DLevel("herin_d_slots", HerinDLevel.DEFAULT_TEXT),
+    DLevelMode("herin_d_level_mode", "manual"),
     HypoState("herin_hypo_state", "");
 
     override val title: TextRef
@@ -32,7 +33,8 @@ enum class HerinStringKey(
                 HypoThreshold -> "Cible temp dynamique : seuil d'hypoglycémie"
                 MinBg     -> "Hérin : glycémie minimale pour livrer"
                 Horizon   -> "Quel est votre insuline (C)"
-                DLevel -> "Hérin : niveau de D (0 à 100 %)"
+                DLevel -> "Hérin : niveau de D, plages horaires (mode manuel)"
+                DLevelMode -> "Hérin : niveau de D"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
             }
         )
@@ -43,7 +45,8 @@ enum class HerinStringKey(
             HypoThreshold -> TextRef.Literal("Une valeur passée sous ce seuil (mg/dL) compte comme une hypo")
             MinBg     -> TextRef.Literal("Sous cette glycémie actuelle (mg/dL), Hérin ne livre aucun bolus")
             Horizon   -> TextRef.Literal("Temps devant maintenant où Hérin regarde l'historique, choisi selon ton insuline : pour D et pour la prévention des hypos")
-            DLevel -> TextRef.Literal("Hauteur de D dans l'historique : 50 = médiane (valeur normale), 100 = les valeurs les plus hautes (plus d'insuline), 0 = les plus basses (moins). Sans effet sur la cible temp dynamique")
+            DLevel -> TextRef.Literal("Hauteur de D dans l'historique, par plage horaire : 50 = médiane, 100 = valeurs les plus hautes (plus d'insuline), 0 = les plus basses. La plage est celle de l'heure C, c'est-à-dire du pic d'action de l'insuline, pas de l'injection. Format : début-fin:valeur, séparés par des virgules (heures de 0 à 24). Exemple : 0-6:25, 6-12:40, 12-14:30, 14-24:25 = 25 % de minuit à 6 h, 40 % de 6 h à 12 h, 30 % de 12 h à 14 h, 25 % de 14 h à minuit. Heure sans plage ou texte invalide : 25 %. Sans effet sur la cible temp dynamique")
+            DLevelMode -> TextRef.Literal("Manuel : les plages horaires du champ ci-dessous. Automatique : calculé sur la médiane de glycémie de l'heure C (0 % à la glycémie minimale pour livrer, 50 % à 180 mg/dL). Sans assez de données, le manuel est utilisé")
             HypoState -> null
         }
     override val preferenceType: PreferenceType
@@ -61,9 +64,8 @@ enum class HerinStringKey(
 
     override val validator: StringValidator
         get() = if (this == DLevel) StringValidator { value ->
-            val v = value.trim().replace(',', '.').toDoubleOrNull()
-            if (v != null && v.isFinite() && v in HerinDLevel.MIN..HerinDLevel.MAX) StringValidator.ValidationResult.VALID
-            else StringValidator.ValidationResult.invalid("Entre 0 et 100")
+            if (HerinDLevel.parse(value) != null) StringValidator.ValidationResult.VALID
+            else StringValidator.ValidationResult.invalid("Format : 0-6:25, 6-12:40 (heures 0 à 24, valeurs 0 à 100, sans chevauchement)")
         } else StringValidator.NONE
 
     // Not named in the constructor: `entries` is already the list of this enum's values in Kotlin.
@@ -87,6 +89,10 @@ enum class HerinStringKey(
                     }
                 )
             }
+            DLevelMode -> mapOf(
+                "manual" to TextRef.Literal("Manuel : plages horaires"),
+                "auto" to TextRef.Literal("Automatique : médiane de l'heure (AGP)")
+            )
             Ledger, HypoState, DLevel -> emptyMap()
         }
 }

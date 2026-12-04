@@ -4,6 +4,7 @@ import app.aaps.core.data.model.TrendArrow
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.plus
 import kotlin.math.abs
 import kotlin.math.floor
@@ -73,8 +74,13 @@ object HerinMinBg {
 }
 
 /**
- * Level of D: the percentile taken in the past values of each mode. 50 (default) is the median, 0 the lowest value,
- * 100 the highest. A free number from 0 to 100; anything else falls back to 50.
+ * Level of D: the percentile taken in the past values of each mode. 50 is the median, 0 the lowest value,
+ * 100 the highest.
+ *
+ * The setting is a text of hour slots, "0-6:25, 6-12:40, 12-14:30, 14-24:25": from hour (0 to 24) to hour, a level
+ * from 0 to 100. A slot applies to the hour of C (now + the duration of the insulin): the hour of the glucose that is
+ * looked at, which is the peak of action of the insulin, not the hour of the injection. An hour with no slot, an
+ * empty text or a text that cannot be read gives [SLOT_DEFAULT] (25).
  */
 object HerinDLevel {
 
@@ -82,9 +88,104 @@ object HerinDLevel {
     const val MAX = 100.0
     const val DEFAULT = 50.0
 
-    fun level(text: String?): Double {
-        val v = text?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: return DEFAULT
-        return if (v.isFinite() && v in MIN..MAX) v else DEFAULT
+    /** The level of an hour with no slot, and of any text that cannot be read. */
+    const val SLOT_DEFAULT = 25.0
+
+    /** What the setting holds by default: the whole day at [SLOT_DEFAULT]. */
+    const val DEFAULT_TEXT = "0-24:25"
+
+    /** One slot: from [startHour] (included) to [endHour] (excluded), [level] in percent. */
+    data class Slot(val startHour: Int, val endHour: Int, val level: Double)
+
+    private val SLOT = Regex("^(\\d{1,2})\\s*-\\s*(\\d{1,2})\\s*:\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*%?$")
+
+    /** The slots of [text]. Empty text: none. A slot that cannot be read, or two slots that overlap: null (whole text refused). */
+    fun parse(text: String?): List<Slot>? {
+        if (text.isNullOrBlank()) return emptyList()
+        val slots = mutableListOf<Slot>()
+        for (part in text.split(',')) {
+            val m = SLOT.matchEntire(part.trim()) ?: return null
+            val a = m.groupValues[1].toInt()
+            val b = m.groupValues[2].toInt()
+            val v = m.groupValues[3].toDoubleOrNull() ?: return null
+            if (a !in 0..23 || b !in 1..24 || a >= b || !v.isFinite() || v !in MIN..MAX) return null
+            slots += Slot(a, b, v)
+        }
+        val sorted = slots.sortedBy { it.startHour }
+        for (i in 1 until sorted.size) if (sorted[i].startHour < sorted[i - 1].endHour) return null
+        return slots
+    }
+
+    /** The level for the [hour] (0 to 23) of C: its slot, or [SLOT_DEFAULT]. */
+    fun levelAtHour(text: String?, hour: Int): Double =
+        parse(text)?.firstOrNull { hour >= it.startHour && hour < it.endHour }?.level ?: SLOT_DEFAULT
+
+    /** The level for C = [now] + [horizonMinutes], read in the hour of the zone. */
+    fun levelAt(text: String?, now: Long, horizonMinutes: Int, zone: TimeZone = TimeZone.currentSystemDefault()): Double {
+        val c = Instant.fromEpochMilliseconds(now).plus(horizonMinutes, DateTimeUnit.MINUTE, zone)
+        return levelAtHour(text, c.toLocalDateTime(zone).hour)
+    }
+
+    /** Automatic level: the glucose of the hour of C that gives the top level (50 %). The bottom (0 %) is the minimum glucose to deliver. */
+    const val AUTO_TOP_MGDL = 180.0
+    const val AUTO_TOP_LEVEL = 50.0
+
+    /** Fewest periods (days, or weeks) that must have a value in the hour of C for the automatic level. */
+    const val AUTO_MIN_PERIODS = 3
+
+    /**
+     * Automatic level of D, from the hourly median of the glucose (the AGP curve). For the hour of C, the values of all the past
+     * periods of the mode (30 days, or the same weekday over 8 weeks) are pooled and their median is taken: [minBgMgdl] (or
+     * less) gives 0 %, [AUTO_TOP_MGDL] (or more) gives [AUTO_TOP_LEVEL], a straight line between. In the mode BOTH the two
+     * medians are averaged. Null when no mode has at least [AUTO_MIN_PERIODS] periods with a value in that hour: the manual level is used.
+     */
+    fun autoLevel(
+        now: Long,
+        history: List<HerinGlucose>,
+        mode: HerinMode,
+        zone: TimeZone = TimeZone.currentSystemDefault(),
+        horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES,
+        minBgMgdl: Double = HerinCalculator.MIN_BG_MGDL
+    ): Double? {
+        val modes = if (mode == HerinMode.BOTH) listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY) else listOf(mode)
+        val medians = modes.mapNotNull { hourMedian(now, history, it, zone, horizonMinutes) }
+        if (medians.isEmpty()) return null
+        val median = medians.sum() / medians.size
+        return levelOfMedian(median, minBgMgdl)
+    }
+
+    /** Straight line from 0 % at [minBgMgdl] to [AUTO_TOP_LEVEL] at [AUTO_TOP_MGDL], kept between the two. */
+    fun levelOfMedian(median: Double, minBgMgdl: Double): Double {
+        if (!(AUTO_TOP_MGDL > minBgMgdl)) return if (median >= AUTO_TOP_MGDL) AUTO_TOP_LEVEL else 0.0
+        val level = AUTO_TOP_LEVEL * (median - minBgMgdl) / (AUTO_TOP_MGDL - minBgMgdl)
+        return level.coerceIn(0.0, AUTO_TOP_LEVEL)
+    }
+
+    /** Median of all the values in the clock hour of C, over the periods of one mode. Null with fewer than [AUTO_MIN_PERIODS] periods. */
+    internal fun hourMedian(
+        now: Long,
+        history: List<HerinGlucose>,
+        mode: HerinMode,
+        zone: TimeZone,
+        horizonMinutes: Int
+    ): Double? {
+        val c = Instant.fromEpochMilliseconds(now).plus(horizonMinutes, DateTimeUnit.MINUTE, zone)
+        val local = c.toLocalDateTime(zone)
+        val hourStart = Instant.fromEpochMilliseconds(c.toEpochMilliseconds() - local.minute * 60_000L - local.second * 1_000L)
+        val unit = if (mode == HerinMode.SAME_WEEKDAY) DateTimeUnit.WEEK else DateTimeUnit.DAY
+        val pooled = mutableListOf<Double>()
+        var periodsWithValue = 0
+        for (i in 1..HerinCalculator.periodCount(mode)) {
+            val from = hourStart.minus(i, unit, zone).toEpochMilliseconds()
+            val values = history.filter { it.timestamp >= from && it.timestamp < from + 3_600_000L }.map { it.mgdl }
+            if (values.isNotEmpty()) {
+                periodsWithValue++
+                pooled += values
+            }
+        }
+        if (periodsWithValue < AUTO_MIN_PERIODS) return null
+        pooled.sort()
+        return percentile(pooled, 50.0)
     }
 
     /** Percentile of [sorted] values (ascending, not empty), linear between neighbours. 50 gives exactly the median. */
