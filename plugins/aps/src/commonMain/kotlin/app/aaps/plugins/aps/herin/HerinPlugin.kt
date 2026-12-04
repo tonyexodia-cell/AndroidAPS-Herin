@@ -11,7 +11,10 @@ import app.aaps.core.data.time.T
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ue.ValueWithUnit
+import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.configuration.Config
+import app.aaps.core.interfaces.constraints.PluginConstraints
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.HerinBolusLedger
 import app.aaps.core.interfaces.logging.AAPSLogger
@@ -28,12 +31,15 @@ import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.TextResolver
+import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.extensions.target
+import app.aaps.core.ui.compose.icons.IcPluginOpenAPS
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
+import app.aaps.plugins.aps.openAPSSMB.OpenAPSSMBPlugin
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
@@ -100,12 +106,26 @@ class HerinPlugin(
     private val commandQueue: CommandQueue,
     private val loop: Loop,
     private val uel: UserEntryLogger,
-    private val dateUtil: DateUtil
-) : HerinBolusLedger, PluginBaseWithPreferences(
+    private val dateUtil: DateUtil,
+    private val rxBus: RxBus,
+    config: Config,
+    private val smb: OpenAPSSMBPlugin
+) : HerinBolusLedger, APS by smb, PluginConstraints by smb, PluginBaseWithPreferences(
     pluginDescription = PluginDescription()
-        .mainType(PluginType.GENERAL)
-        .pluginName(TextRef.Literal("Hérin"))
-        .description(TextRef.Literal("Correction supplémentaire à intervalle réglable, en plus de l'algorithme de base")),
+        .mainType(PluginType.APS)
+        .composeContent { plugin ->
+            app.aaps.plugins.aps.compose.OpenAPSComposeContent(
+                apsPlugin = plugin as APS,
+                rxBus = rxBus,
+                rh = rh,
+                dateUtil = dateUtil
+            )
+        }
+        .icon(IcPluginOpenAPS)
+        .pluginName(TextRef.Literal("Algorithme Hérin"))
+        .preferencesVisibleInSimpleMode(false)
+        .showInList { config.APS || config.AAPSCLIENT }
+        .description(TextRef.Literal("Algorithme openAPS SMB, avec en plus la correction Hérin (bolus calculé sur l'historique)")),
     ownPreferences = buildList<NonPreferenceKey> {
         addAll(HerinStringKey.entries)
         addAll(HerinBooleanKey.entries)
@@ -116,10 +136,22 @@ class HerinPlugin(
     notificationManager = notificationManager
 ) {
 
+    init {
+        // The SMB engine runs the calculation for us: it must know it is allowed to when this plugin is the active one.
+        smb.delegateOwner = this
+    }
+
+    // Both the plugin base and the delegated APS interface have it: the plugin base answers (is Hérin selected?).
+    override fun isEnabled(): Boolean = super<PluginBaseWithPreferences>.isEnabled()
+
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "herin_settings",
-        title = TextRef.Literal("Hérin"),
-        items = listOf(HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevel, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps),
+        title = TextRef.Literal("Algorithme Hérin"),
+        items = listOf(
+            HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevel,
+            HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
+            smb.getPreferenceScreenContent()
+        ),
         icon = pluginDescription.icon
     )
 

@@ -125,6 +125,12 @@ open class OpenAPSSMBPlugin(
 ), APS, PluginConstraints {
 
     // last values
+    /** The Hérin algorithm delegates to this plugin: while it is the selected one, this engine works for it. */
+    @kotlin.concurrent.Volatile
+    var delegateOwner: app.aaps.core.interfaces.plugin.PluginBase? = null
+
+    private fun isRunning(): Boolean = isEnabled() || delegateOwner?.isEnabled() == true
+
     override var lastAPSRun: Long = 0
     override val algorithm = APSResult.Algorithm.SMB
     override var lastAPSResult: APSResult? = null
@@ -262,7 +268,7 @@ open class OpenAPSSMBPlugin(
             aapsLogger.debug(LTag.APS, rh.gs(CoreUiStrings.no_profile_set))
             return@withContext
         }
-        if (!isEnabled()) {
+        if (!isRunning()) {
             rxBus.send(EventResetOpenAPSGui(rh.gs(ApsStrings.openapsma_disabled)))
             aapsLogger.debug(LTag.APS, rh.gs(ApsStrings.openapsma_disabled))
             return@withContext
@@ -492,7 +498,7 @@ open class OpenAPSSMBPlugin(
     }
 
     override suspend fun applyMaxIOBConstraints(maxIob: Constraint<Double>): Constraint<Double> {
-        if (isEnabled()) {
+        if (isRunning()) {
             val maxIobPref = preferences.get(DoubleKey.ApsSmbMaxIob)
             maxIob.setIfSmaller(maxIobPref, rh.gs(ApsStrings.limiting_iob, maxIobPref, rh.gs(ApsStrings.maxvalueinpreferences)), this)
             maxIob.setIfSmaller(hardLimits.maxIobSMB(), rh.gs(ApsStrings.limiting_iob, hardLimits.maxIobSMB(), rh.gs(ApsStrings.hardlimit)), this)
@@ -501,7 +507,7 @@ open class OpenAPSSMBPlugin(
     }
 
     override fun applyBasalConstraints(absoluteRate: Constraint<Double>, profile: Profile): Constraint<Double> {
-        if (isEnabled()) {
+        if (isRunning()) {
             var maxBasal = preferences.get(DoubleKey.ApsMaxBasal)
             if (maxBasal < profile.getMaxDailyBasal()) {
                 maxBasal = profile.getMaxDailyBasal()
