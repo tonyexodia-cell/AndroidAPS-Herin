@@ -338,7 +338,7 @@ class HerinPlugin(
         val entries = HerinLedger.parse(preferences.get(HerinStringKey.Ledger))
         if (entries.isEmpty()) return emptyList()
         val candidates = boluses
-            .filter { it.isValid && it.type == BS.Type.NORMAL }
+            .filter { it.isValid && it.type == BS.Type.SMB }
             .map { HerinCandidate(it.id, it.timestamp, it.amount) }
         val ids = HerinLedger.matchIds(entries, candidates)
         return boluses.filter { it.id in ids }
@@ -494,8 +494,13 @@ class HerinPlugin(
         if (!pump.isInitialized() || commandQueue.bolusInQueue()) return Outcome.BLOCKED
         val info = DetailedBolusInfo().apply {
             insulin = units
-            bolusType = BS.Type.NORMAL
+            // Sent as an SMB: no "bolus will be injected" window and no marker on the glucose graph; it stays in the history.
+            bolusType = BS.Type.SMB
             eventType = TE.Type.CORRECTION_BOLUS
+            // The queue refuses an SMB when a newer bolus than the one this field names exists.
+            lastKnownBolusTime = persistenceLayer.getNewestBolus()?.timestamp ?: 0L
+            // The SMB command drops a request older than one minute at execution time, and one with no time at all.
+            deliverAtTheLatest = dateUtil.now()
             notes = "Hérin"
             mgdlGlucose = glucose
             silent = !preferences.get(HerinBooleanKey.BolusBeeps)

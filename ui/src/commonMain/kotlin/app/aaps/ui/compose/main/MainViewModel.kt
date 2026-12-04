@@ -56,6 +56,7 @@ import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.AppPlatform
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.VisibilityContext
+import app.aaps.core.objects.extensions.convertedToAbsolute
 import app.aaps.core.objects.wizard.QuickWizard
 import app.aaps.core.objects.wizard.QuickWizardEntry
 import app.aaps.core.objects.wizard.QuickWizardMode
@@ -694,7 +695,7 @@ class MainViewModel(
             val activeTb = persistenceLayer.getTemporaryBasalActiveAt(dateUtil.now())
             val profile = profileFunction.getProfile()
             val title: String
-            val message: String
+            var message: String
             if (activeTb != null && profile != null) {
                 title = rh.gs(CoreUiStrings.temp_basal)
                 message = activeTb.toStringFull(profile, dateUtil, rh)
@@ -704,6 +705,15 @@ class MainViewModel(
                     rh.gs(CoreUiStrings.pump_base_basal_rate, profile.getBasal())
                 else
                     rh.gs(UiStrings.no_temp_basal_running)
+            }
+            // Hérin's last dose as an estimated rate, below the line of the algorithm. Display only.
+            val herin = overviewDataCache.tbrFlow.value?.takeIf { it.herinRate > 0.0 && it.herinStart > 0L && dateUtil.now() - it.herinStart < 10 * 60_000L }
+            if (herin != null && profile != null) {
+                val now = dateUtil.now()
+                val minutes = ((now - herin.herinStart) / 60_000L).coerceIn(0L, 10L)
+                val running = activeTb?.convertedToAbsolute(now, profile) ?: profile.getBasal(now)
+                message += "\nHérin ≈ ${rh.gs(CoreUiStrings.pump_base_basal_rate, herin.herinRate)} ${dateUtil.timeString(herin.herinStart)} $minutes/10'"
+                message += "\nTotal ≈ ${rh.gs(CoreUiStrings.pump_base_basal_rate, running + herin.herinRate)}"
             }
             rxBus.send(EventShowDialog.Ok(title = title, message = message))
         }

@@ -417,7 +417,9 @@ enum class TbrState {
 data class TbrDisplayData(
     val state: TbrState,
     val timestamp: Long,                 // When TBR started (0 if none)
-    val duration: Long                   // TBR duration in ms (0 if none)
+    val duration: Long,                  // TBR duration in ms (0 if none)
+    val herinRate: Double = 0.0,         // Hérin's estimated rate in U/h now (0 when none), display only
+    val herinStart: Long = 0L            // When the Hérin dose behind that estimate was given
 )
 
 // ============================================================================

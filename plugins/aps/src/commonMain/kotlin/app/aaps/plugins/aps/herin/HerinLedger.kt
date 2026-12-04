@@ -5,7 +5,7 @@ import kotlin.math.abs
 /** One bolus Hérin sent to the pump: the time it was sent and the units asked for. */
 data class HerinEntry(val time: Long, val units: Double)
 
-/** A bolus of the history that could be one of Hérin's (normal type, valid). */
+/** A bolus of the history that could be one of Hérin's (SMB type, valid). */
 data class HerinCandidate(val id: Long, val timestamp: Long, val amount: Double)
 
 /**
@@ -18,8 +18,8 @@ data class HerinCandidate(val id: Long, val timestamp: Long, val amount: Double)
 object HerinLedger {
 
     const val KEEP_MS = 8L * 60 * 60 * 1000
-    const val BEFORE_MS = 2L * 60 * 1000
-    const val AFTER_MS = 15L * 60 * 1000
+    const val BEFORE_MS = 1L * 60 * 1000
+    const val AFTER_MS = 3L * 60 * 1000
     const val TOLERANCE_U = 0.06
 
     /** "time,units;time,units". Anything unreadable is dropped. */

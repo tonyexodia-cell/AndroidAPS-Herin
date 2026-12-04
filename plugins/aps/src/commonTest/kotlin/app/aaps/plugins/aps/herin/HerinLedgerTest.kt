@@ -37,6 +37,14 @@ class HerinLedgerTest {
         assertTrue(HerinLedger.matchIds(entry, listOf(HerinCandidate(3, t0 - 3 * min, 0.65))).isEmpty())
     }
 
+    @Test fun `the window is one minute before and three minutes after`() {
+        val entry = listOf(HerinEntry(t0, 0.65))
+        assertEquals(setOf(1L), HerinLedger.matchIds(entry, listOf(HerinCandidate(1, t0 + 3 * min, 0.65))))
+        assertEquals(setOf(2L), HerinLedger.matchIds(entry, listOf(HerinCandidate(2, t0 - min, 0.65))))
+        assertTrue(HerinLedger.matchIds(entry, listOf(HerinCandidate(3, t0 + 3 * min + 1, 0.65))).isEmpty())
+        assertTrue(HerinLedger.matchIds(entry, listOf(HerinCandidate(4, t0 - min - 1, 0.65))).isEmpty())
+    }
+
     @Test fun `one entry takes one bolus only, the closest`() {
         val ids = HerinLedger.matchIds(
             listOf(HerinEntry(t0, 1.0)),

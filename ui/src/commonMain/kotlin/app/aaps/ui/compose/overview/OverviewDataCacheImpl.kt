@@ -25,6 +25,8 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.db.ProcessedTbrEbData
 import app.aaps.core.interfaces.db.compensateForClockSkew
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
+import app.aaps.core.interfaces.iob.HerinBasalEstimate
+import app.aaps.core.interfaces.iob.HerinBolusLedger
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -533,6 +535,16 @@ class OverviewDataCacheImpl(
                     .debounce(300)
                     .collect { rebuildBasalGraph() }
             }
+            // Hérin's boluses are drawn on the basal curve, so a new bolus redraws it.
+            scope.launch {
+                persistenceLayer.observeChanges(BS::class)
+                    .compensateForClockSkew(config, dateUtil)
+                    .debounce(300)
+                    .collect {
+                        rebuildBasalGraph()
+                        updateTbrFromDatabase()
+                    }
+            }
 
             // observeChanges() does not fire when the DB is wiped via clearAllTables().
             // databaseClearedFlow is the dedicated signal for that case. Re-fetching after
@@ -774,20 +786,30 @@ class OverviewDataCacheImpl(
         }
         val now = dateUtil.now()
         val basalData = iobCobCalculator.getBasalData(profile, now)
+        // Hérin's last dose as an estimated rate (display only), added to the basal that is running. The
+        // chip compares the sum with the profile basal.
+        val herinBlock = HerinBasalEstimate.blockAt(herinBasalBlocks(now - HerinBasalEstimate.BLOCK_MS), now)
+        val herinRate = herinBlock?.rate ?: 0.0
+        val running = if (basalData.isTempBasalRunning) basalData.tempBasalAbsolute else basalData.basal
+        val total = running + herinRate
         val state = when {
-            !basalData.isTempBasalRunning                             -> TbrState.NONE
-            abs(basalData.tempBasalAbsolute - basalData.basal) < 0.01 -> TbrState.NONE
-            basalData.tempBasalAbsolute > basalData.basal             -> TbrState.HIGH
-            else                                                      -> TbrState.LOW
+            abs(total - basalData.basal) < 0.01 -> TbrState.NONE
+            total > basalData.basal             -> TbrState.HIGH
+            else                                -> TbrState.LOW
         }
         // Pull timing from the active TB row for expiry detection on ticks. Extended boluses
         // converted to TBR (EB-as-TB) won't have a TB row; state is still correct but the
         // ViewModel won't auto-refresh on expiry — the next TB/EB DB event catches it.
         val activeTb = if (state != TbrState.NONE) persistenceLayer.getTemporaryBasalActiveAt(now) else null
+        // The chip must be looked at again when the first of the two ends: the temporary basal or Hérin's block.
+        val start = activeTb?.timestamp ?: herinBlock?.start ?: 0L
+        val end = listOfNotNull(activeTb?.let { it.timestamp + it.duration }, herinBlock?.end).minOrNull()
         _tbrFlow.value = TbrDisplayData(
             state = state,
-            timestamp = activeTb?.timestamp ?: 0L,
-            duration = activeTb?.duration ?: 0L
+            timestamp = start,
+            duration = if (end != null && start > 0L) end - start else 0L,
+            herinRate = herinRate,
+            herinStart = herinBlock?.start ?: 0L
         )
     }
 
@@ -1080,6 +1102,16 @@ class OverviewDataCacheImpl(
      * the freshest range always wins. Reading the range before taking the lock would leave the bug
      * in place.
      */
+    /** Hérin's own boluses from [fromTime] on, as estimated-rate blocks. Empty when Hérin is not enabled. */
+    private suspend fun herinBasalBlocks(fromTime: Long): List<HerinBasalEstimate.Block> {
+        val herin = activePlugin.getSpecificPluginsListByInterface(HerinBolusLedger::class)
+            .filter { it.isEnabled() }
+            .filterIsInstance<HerinBolusLedger>()
+            .firstOrNull() ?: return emptyList()
+        val boluses = persistenceLayer.getBolusesFromTime(fromTime - HerinBasalEstimate.BLOCK_MS, true)
+        return HerinBasalEstimate.blocks(herin.herinBoluses(boluses))
+    }
+
     private suspend fun rebuildBasalGraph() = basalRebuildMutex.withLock {
         val (fromTime, toTime) = graphTimeRange() ?: return
         val endTime = graphEndTime(toTime)
@@ -1106,6 +1138,9 @@ class OverviewDataCacheImpl(
         // BG reload, so the per-minute calls almost always went to the database, several times per BG.
         val temporaryBasals = processedTbrEbData.getTempBasalsIncludingConvertedExtended(fromTime, roundUpToMinute(endTime))
 
+        // Hérin's boluses as an estimated rate, for the picture only (see HerinBasalEstimate).
+        val herinBlocks = herinBasalBlocks(fromTime)
+
         var time = fromTime
         while (time < endTime) {
             while (nextBoundary < boundaries.size && boundaries[nextBoundary] <= time) {
@@ -1119,7 +1154,8 @@ class OverviewDataCacheImpl(
             // The full minute getBasalData used to look the values up at
             val minute = roundUpToMinute(time)
             val profileBasalValue = profile.getBasal(minute)
-            val actualBasalValue = temporaryBasals.at(minute)?.convertedToAbsolute(minute, profile) ?: profileBasalValue
+            val actualBasalValue = (temporaryBasals.at(minute)?.convertedToAbsolute(minute, profile) ?: profileBasalValue) +
+                HerinBasalEstimate.rateAt(herinBlocks, minute)
 
             if (profileBasalValue != lastProfileBasal) {
                 profileBasal.add(GraphDataPoint(time, profileBasalValue))
