@@ -126,18 +126,19 @@ object HerinDLevel {
         return levelAtHour(text, c.toLocalDateTime(zone).hour)
     }
 
-    /** Automatic level: the glucose of the hour of C that gives the top level (50 %). The bottom (0 %) is the minimum glucose to deliver. */
-    const val AUTO_TOP_MGDL = 180.0
+    /** Top of the automatic level (50 %). The glucose that gives it is the target + [AUTO_ISF_FACTOR] x ISF; 0 % is the target. */
     const val AUTO_TOP_LEVEL = 50.0
+    const val AUTO_ISF_FACTOR = 3.0
 
     /** Fewest periods (days, or weeks) that must have a value in the hour of C for the automatic level. */
     const val AUTO_MIN_PERIODS = 3
 
     /**
      * Automatic level of D, from the hourly median of the glucose (the AGP curve). For the hour of C, the values of all the past
-     * periods of the mode (30 days, or the same weekday over 8 weeks) are pooled and their median is taken: [minBgMgdl] (or
-     * less) gives 0 %, [AUTO_TOP_MGDL] (or more) gives [AUTO_TOP_LEVEL], a straight line between. In the mode BOTH the two
-     * medians are averaged. Null when no mode has at least [AUTO_MIN_PERIODS] periods with a value in that hour: the manual level is used.
+     * periods of the mode (30 days, or the same weekday over 8 weeks) are pooled and their median is taken: [targetMgdl] (or
+     * less) gives 0 %, [targetMgdl] + [AUTO_ISF_FACTOR] x [isfMgdl] (or more) gives [AUTO_TOP_LEVEL], a straight line between.
+     * In the mode BOTH the two medians are averaged. Null when no mode has at least [AUTO_MIN_PERIODS] periods with a value in
+     * that hour, or when the target or the ISF is not usable: the manual level is used.
      */
     fun autoLevel(
         now: Long,
@@ -145,19 +146,21 @@ object HerinDLevel {
         mode: HerinMode,
         zone: TimeZone = TimeZone.currentSystemDefault(),
         horizonMinutes: Int = HerinHorizon.DEFAULT_MINUTES,
-        minBgMgdl: Double = HerinCalculator.MIN_BG_MGDL
+        targetMgdl: Double,
+        isfMgdl: Double
     ): Double? {
+        if (!targetMgdl.isFinite() || targetMgdl <= 0.0 || !isfMgdl.isFinite() || isfMgdl <= 0.0) return null
         val modes = if (mode == HerinMode.BOTH) listOf(HerinMode.ALL_DAYS, HerinMode.SAME_WEEKDAY) else listOf(mode)
         val medians = modes.mapNotNull { hourMedian(now, history, it, zone, horizonMinutes) }
         if (medians.isEmpty()) return null
         val median = medians.sum() / medians.size
-        return levelOfMedian(median, minBgMgdl)
+        return levelOfMedian(median, targetMgdl, targetMgdl + AUTO_ISF_FACTOR * isfMgdl)
     }
 
-    /** Straight line from 0 % at [minBgMgdl] to [AUTO_TOP_LEVEL] at [AUTO_TOP_MGDL], kept between the two. */
-    fun levelOfMedian(median: Double, minBgMgdl: Double): Double {
-        if (!(AUTO_TOP_MGDL > minBgMgdl)) return if (median >= AUTO_TOP_MGDL) AUTO_TOP_LEVEL else 0.0
-        val level = AUTO_TOP_LEVEL * (median - minBgMgdl) / (AUTO_TOP_MGDL - minBgMgdl)
+    /** Straight line from 0 % at [lowMgdl] to [AUTO_TOP_LEVEL] at [highMgdl], kept between the two. */
+    fun levelOfMedian(median: Double, lowMgdl: Double, highMgdl: Double): Double {
+        if (!(highMgdl > lowMgdl)) return if (median >= highMgdl) AUTO_TOP_LEVEL else 0.0
+        val level = AUTO_TOP_LEVEL * (median - lowMgdl) / (highMgdl - lowMgdl)
         return level.coerceIn(0.0, AUTO_TOP_LEVEL)
     }
 

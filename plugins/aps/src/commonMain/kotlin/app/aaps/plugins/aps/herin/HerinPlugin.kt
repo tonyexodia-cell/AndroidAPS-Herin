@@ -323,6 +323,22 @@ class HerinPlugin(
         aapsLogger.debug(LTag.APS, "Hérin prévention hypos : cible temporaire ${window.x} mg/dL pour ${duration.milliseconds.inWholeMinutes} min")
     }
 
+    /**
+     * The target for the automatic level of D: the one in force at C (now + the duration of the insulin).
+     * A temporary target that is still running at C gives its target. Otherwise, with the dynamic temp target on, the target
+     * that Hérin would hold for C (profile target + Y, see [HerinHypo]); otherwise the profile target.
+     */
+    private suspend fun targetAtC(now: Long, profileTarget: Double, history: List<HerinGlucose>, mode: HerinMode, horizonMin: Int): Double {
+        val c = now + T.mins(horizonMin.toLong()).msecs()
+        persistenceLayer.getTemporaryTargetActiveAt(c)?.let { return it.target() }
+        if (!preferences.get(HerinBooleanKey.HypoPrevention)) return profileTarget
+        val found = HerinHypo.compute(
+            now, history, profileTarget, mode, HerinHypo.DEFAULT_MAX_TARGET.toDouble(),
+            horizonMinutes = horizonMin, thresholdMgdl = HerinHypo.threshold(preferences.get(HerinStringKey.HypoThreshold))
+        )
+        return if (found != null) maxOf(found.x, profileTarget) else profileTarget
+    }
+
     private suspend fun tickLocked() {
         val now = dateUtil.now()
         // The clock went back: restart the count instead of waiting for it to catch up.
@@ -405,13 +421,20 @@ class HerinPlugin(
         val target = tempTarget?.target() ?: profile.getTargetMgdl()
 
         val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
-        val minBg = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg))
         // Manual slots are always read: they are the level of the manual mode and the fallback of the automatic one.
         val manualLevel = HerinDLevel.levelAt(preferences.get(HerinStringKey.DLevel), now, horizonMin)
         val dLevel = if (preferences.get(HerinStringKey.DLevelMode) == "auto")
-            HerinDLevel.autoLevel(now, history, mode, horizonMinutes = horizonMin, minBgMgdl = minBg)
-                .also { aapsLogger.debug(LTag.APS, "Herin niveau D auto=${it ?: "pas assez de données, manuel"} manuel=$manualLevel") }
-                ?: manualLevel
+            run {
+                val levelTarget = targetAtC(now, profile.getTargetMgdl(), history, mode, horizonMin)
+                val isf = profile.getIsfMgdl("Herin")
+                HerinDLevel.autoLevel(now, history, mode, horizonMinutes = horizonMin, targetMgdl = levelTarget, isfMgdl = isf)
+                    .also {
+                        aapsLogger.debug(
+                            LTag.APS,
+                            "Herin niveau D auto=${it ?: "pas assez de données, manuel"} manuel=$manualLevel cible à C=$levelTarget ISF=$isf (0 % à $levelTarget, 50 % à ${levelTarget + HerinDLevel.AUTO_ISF_FACTOR * isf})"
+                        )
+                    } ?: manualLevel
+            }
         else manualLevel
 
         val result = HerinCalculator.compute(
