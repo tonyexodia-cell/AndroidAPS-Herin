@@ -70,8 +70,9 @@ object HerinHorizon {
  * The factor is the duration of the insulin in hours (Apidra x2, Lyumjev/Fiasp x2.75, NovoRapid/Humalog/Aspart x3,
  * Umuline/Actrapid x4). It applies only when ALL of these hold, otherwise it is 1:
  *  - the glucose is fresh (under 10 minutes) and its arrow is the slight rise (45 degrees up);
- *  - the glucose is at least the minimum glucose to deliver;
- *  - the last run of the SMB, fresh too, predicted an eventual glucose above the target (the SMB itself wanted to correct).
+ *  - the glucose is at least the minimum glucose to deliver.
+ * The SMB prediction is deliberately not used: the point is to give the SMB room to correct BEFORE the high is predicted.
+ * The factor is then limited in time by [HerinBasalLimiter].
  */
 object HerinBasalBoost {
 
@@ -85,17 +86,43 @@ object HerinBasalBoost {
         glucoseMgdl: Double,
         trend: TrendArrow,
         minBgMgdl: Double,
-        eventualBgMgdl: Double?,
-        eventualBgTime: Long,
-        targetMgdl: Double,
         horizonMinutes: Int
     ): Double {
         if (now - glucoseTime >= FRESH_MS) return 1.0
         if (trend != TrendArrow.FORTY_FIVE_UP) return 1.0
         if (!glucoseMgdl.isFinite() || glucoseMgdl < minBgMgdl) return 1.0
-        if (eventualBgMgdl == null || !eventualBgMgdl.isFinite() || now - eventualBgTime > FRESH_MS) return 1.0
-        if (!targetMgdl.isFinite() || !(eventualBgMgdl > targetMgdl)) return 1.0
         return factorOf(horizonMinutes)
+    }
+}
+
+/**
+ * Time safety of the dynamic basal: a budget over the last 60 minutes. The factor may apply during at most 1/factor of the
+ * time (the factor being the duration of the insulin in hours: Humalog 3 h = a third of the time, Actrapid 4 h = a quarter),
+ * whatever the way the arrow oscillates. Each run of the SMB (5 minutes) that gets the factor uses 5 minutes of the budget.
+ */
+class HerinBasalLimiter {
+
+    private val runs = ArrayDeque<Long>()
+
+    /** [wanted]: the factor would apply now; [factor]: its value. Returns true if the budget allows it. */
+    fun allow(now: Long, wanted: Boolean, factor: Double): Boolean {
+        if (!wanted || !factor.isFinite() || factor <= 1.0) return false
+        while (runs.isNotEmpty() && now - runs.first() >= WINDOW_MS) runs.removeFirst()
+        // A second call close to the last one (a manual refresh) is the same run: it costs nothing more.
+        if (runs.isNotEmpty() && now - runs.last() < SAME_RUN_MS) return true
+        if (runs.size + 1 > maxRuns(factor)) return false
+        runs.addLast(now)
+        return true
+    }
+
+    companion object {
+
+        const val WINDOW_MS = 60 * 60_000L
+        const val RUN_MS = 5 * 60_000L
+        const val SAME_RUN_MS = 3 * 60_000L
+
+        /** Number of runs per window: 60 / factor minutes, in runs of 5 minutes (Humalog 4, Actrapid 3, Apidra 6). */
+        fun maxRuns(factor: Double): Int = (WINDOW_MS / factor / RUN_MS + 1e-9).toInt()
     }
 }
 

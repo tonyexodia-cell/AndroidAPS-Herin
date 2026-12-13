@@ -133,19 +133,15 @@ open class OpenAPSSMBPlugin(
 
     /**
      * Hérin dynamic basal: asks, at each run, by which factor (1.0 or more) the basal the algorithm works with is multiplied.
-     * Arguments: eventual glucose of the previous run (null if none), its time, and the current target (mg/dL).
      */
     @kotlin.concurrent.Volatile
-    var basalFactorProvider: (suspend (Double?, Long, Double) -> Double)? = null
+    var basalFactorProvider: (suspend () -> Double)? = null
 
     @kotlin.concurrent.Volatile
     private var basalFactor: Double = 1.0
 
     @kotlin.concurrent.Volatile
     private var basalFactorTime: Long = 0L
-
-    @kotlin.concurrent.Volatile
-    private var lastEventualBg: Double? = null
 
     /** The factor of the last run, while that run is recent: the basal limits follow it as if the profile basal had been raised. */
     private fun activeBasalFactor(): Double = if (dateUtil.now() - basalFactorTime < 10 * 60_000L) basalFactor else 1.0
@@ -395,7 +391,7 @@ open class OpenAPSSMBPlugin(
         val iobArray = iobCobCalculator.calculateIobArrayForSMB(autosensResult, SMBDefaults.exercise_mode, SMBDefaults.half_basal_exercise_target, isTempTarget)
         val mealData = iobCobCalculator.getMealDataWithWaitingForCalculationFinish()
 
-        val factor = basalFactorProvider?.invoke(lastEventualBg, lastAPSRun, targetBg)?.takeIf { it.isFinite() && it >= 1.0 } ?: 1.0
+        val factor = basalFactorProvider?.invoke()?.takeIf { it.isFinite() && it >= 1.0 } ?: 1.0
         basalFactor = factor
         basalFactorTime = dateUtil.now()
 
@@ -497,7 +493,6 @@ open class OpenAPSSMBPlugin(
         ).also {
             val determineBasalResult = apsResultProvider().with(it)
             if (factor > 1.0) determineBasalResult.reason = "[Hérin : basale x$factor] " + determineBasalResult.reason
-            lastEventualBg = it.eventualBG
             // Preserve input data
             determineBasalResult.inputConstraints = inputConstraints
             determineBasalResult.autosensResult = autosensResult

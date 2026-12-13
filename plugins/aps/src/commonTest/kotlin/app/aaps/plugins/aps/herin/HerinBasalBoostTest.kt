@@ -13,11 +13,8 @@ class HerinBasalBoostTest {
         glucose: Double = 150.0,
         trend: TrendArrow = TrendArrow.FORTY_FIVE_UP,
         minBg: Double = 120.0,
-        eventual: Double? = 160.0,
-        eventualAgeMs: Long = 120_000L,
-        target: Double = 100.0,
         horizon: Int = 180
-    ) = HerinBasalBoost.factor(now, now - glucoseAgeMs, glucose, trend, minBg, eventual, now - eventualAgeMs, target, horizon)
+    ) = HerinBasalBoost.factor(now, now - glucoseAgeMs, glucose, trend, minBg, horizon)
 
     @Test fun `factor is the duration of the insulin in hours`() {
         assertEquals(2.0, factor(horizon = 120), 1e-9)
@@ -40,11 +37,55 @@ class HerinBasalBoostTest {
         assertEquals(3.0, factor(glucoseAgeMs = 9 * 60_000L), 1e-9)
     }
 
-    @Test fun `smb prediction must be above the target and recent`() {
-        assertEquals(1.0, factor(eventual = null), 1e-9)
-        assertEquals(1.0, factor(eventual = 100.0, target = 100.0), 1e-9)
-        assertEquals(1.0, factor(eventual = 90.0, target = 100.0), 1e-9)
-        assertEquals(3.0, factor(eventual = 100.5, target = 100.0), 1e-9)
-        assertEquals(1.0, factor(eventualAgeMs = 11 * 60_000L), 1e-9)
+    @Test fun `the smb prediction is not needed`() {
+        assertEquals(3.0, factor(), 1e-9)
+    }
+
+    private val min = 60_000L
+
+    @Test fun `runs per hour follow the duration of the insulin`() {
+        assertEquals(6, HerinBasalLimiter.maxRuns(2.0))
+        assertEquals(4, HerinBasalLimiter.maxRuns(2.75))
+        assertEquals(4, HerinBasalLimiter.maxRuns(3.0))
+        assertEquals(3, HerinBasalLimiter.maxRuns(4.0))
+    }
+
+    @Test fun `humalog gets 20 minutes then waits for the hour to pass`() {
+        val l = HerinBasalLimiter()
+        for (m in listOf(0, 5, 10, 15)) assertEquals(true, l.allow(now + m * min, true, 3.0), "minute $m")
+        for (m in listOf(20, 25, 30, 35, 40, 45, 50, 55)) assertEquals(false, l.allow(now + m * min, true, 3.0), "minute $m")
+        assertEquals(true, l.allow(now + 60 * min, true, 3.0))
+        assertEquals(true, l.allow(now + 65 * min, true, 3.0))
+    }
+
+    @Test fun `actrapid gets 15 minutes per hour`() {
+        val l = HerinBasalLimiter()
+        for (m in listOf(0, 5, 10)) assertEquals(true, l.allow(now + m * min, true, 4.0), "minute $m")
+        assertEquals(false, l.allow(now + 15 * min, true, 4.0))
+    }
+
+    @Test fun `oscillating arrow does not give more than the budget`() {
+        val l = HerinBasalLimiter()
+        // 10 minutes on, 5 off, 10 on, 5 off ...: only 4 runs get the factor in the hour
+        var allowed = 0
+        for (i in 0 until 12) {
+            val wanted = i % 3 != 2
+            if (l.allow(now + i * 5 * min, wanted, 3.0)) allowed++
+        }
+        assertEquals(4, allowed)
+    }
+
+    @Test fun `a refresh close to the last run costs nothing`() {
+        val l = HerinBasalLimiter()
+        assertEquals(true, l.allow(now, true, 3.0))
+        assertEquals(true, l.allow(now + 60_000L, true, 3.0))
+        for (m in listOf(5, 10, 15)) assertEquals(true, l.allow(now + m * min, true, 3.0), "minute $m")
+        assertEquals(false, l.allow(now + 20 * min, true, 3.0))
+    }
+
+    @Test fun `nothing wanted or no factor never allows`() {
+        val l = HerinBasalLimiter()
+        assertEquals(false, l.allow(now, false, 3.0))
+        assertEquals(false, l.allow(now, true, 1.0))
     }
 }
