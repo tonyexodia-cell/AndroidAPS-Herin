@@ -40,7 +40,7 @@ interface HardLimits {
             AgeType.RESISTANT_ADULT to 5.0..9.0,
             AgeType.PREGNANT to 5.0..10.0
         )
-        val LIMIT_PEAK = 35..120 // min
+        val LIMIT_PEAK = 35..240 // min (Hérin: 240, was 120)
         val LIMIT_IC = mapOf(
             AgeType.CHILD to 2.0..100.0,
             AgeType.TEENAGE to 2.0..100.0,

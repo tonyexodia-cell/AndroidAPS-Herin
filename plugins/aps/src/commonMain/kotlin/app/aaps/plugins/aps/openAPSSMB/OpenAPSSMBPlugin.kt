@@ -131,6 +131,25 @@ open class OpenAPSSMBPlugin(
 
     private fun isRunning(): Boolean = isEnabled() || delegateOwner?.isEnabled() == true
 
+    /**
+     * Hérin dynamic basal: asks, at each run, by which factor (1.0 or more) the basal the algorithm works with is multiplied.
+     * Arguments: eventual glucose of the previous run (null if none), its time, and the current target (mg/dL).
+     */
+    @kotlin.concurrent.Volatile
+    var basalFactorProvider: (suspend (Double?, Long, Double) -> Double)? = null
+
+    @kotlin.concurrent.Volatile
+    private var basalFactor: Double = 1.0
+
+    @kotlin.concurrent.Volatile
+    private var basalFactorTime: Long = 0L
+
+    @kotlin.concurrent.Volatile
+    private var lastEventualBg: Double? = null
+
+    /** The factor of the last run, while that run is recent: the basal limits follow it as if the profile basal had been raised. */
+    private fun activeBasalFactor(): Double = if (dateUtil.now() - basalFactorTime < 10 * 60_000L) basalFactor else 1.0
+
     override var lastAPSRun: Long = 0
     override val algorithm = APSResult.Algorithm.SMB
     override var lastAPSResult: APSResult? = null
@@ -376,11 +395,15 @@ open class OpenAPSSMBPlugin(
         val iobArray = iobCobCalculator.calculateIobArrayForSMB(autosensResult, SMBDefaults.exercise_mode, SMBDefaults.half_basal_exercise_target, isTempTarget)
         val mealData = iobCobCalculator.getMealDataWithWaitingForCalculationFinish()
 
+        val factor = basalFactorProvider?.invoke(lastEventualBg, lastAPSRun, targetBg)?.takeIf { it.isFinite() && it >= 1.0 } ?: 1.0
+        basalFactor = factor
+        basalFactorTime = dateUtil.now()
+
         val oapsProfile = OapsProfile(
             dia = 0.0, // not used
             min_5m_carbimpact = 0.0, // not used
             max_iob = constraintsChecker.getMaxIOBAllowed().also { inputConstraints.copyReasons(it) }.value(),
-            max_daily_basal = profile.getMaxDailyBasal(),
+            max_daily_basal = profile.getMaxDailyBasal() * factor,
             max_basal = constraintsChecker.getMaxBasalAllowed(profile).also { inputConstraints.copyReasons(it) }.value(),
             min_bg = minBg,
             max_bg = maxBg,
@@ -413,7 +436,7 @@ open class OpenAPSSMBPlugin(
             maxUAMSMBBasalMinutes = preferences.get(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb),
             bolus_increment = pump.pumpDescription.bolusStep,
             carbsReqThreshold = preferences.get(IntKey.ApsCarbsRequestThreshold),
-            current_basal = ch.fromPump(activePlugin.activePump.baseBasalRate),
+            current_basal = ch.fromPump(activePlugin.activePump.baseBasalRate) * factor,
             temptargetSet = isTempTarget,
             autosens_max = preferences.get(DoubleKey.AutosensMax),
             out_units = if (profileFunction.getUnits() == GlucoseUnit.MMOL) "mmol/L" else "mg/dl",
@@ -473,6 +496,8 @@ open class OpenAPSSMBPlugin(
             dynIsfMode = effectiveDynIsfMode
         ).also {
             val determineBasalResult = apsResultProvider().with(it)
+            if (factor > 1.0) determineBasalResult.reason = "[Hérin : basale x$factor] " + determineBasalResult.reason
+            lastEventualBg = it.eventualBG
             // Preserve input data
             determineBasalResult.inputConstraints = inputConstraints
             determineBasalResult.autosensResult = autosensResult
@@ -508,23 +533,25 @@ open class OpenAPSSMBPlugin(
 
     override fun applyBasalConstraints(absoluteRate: Constraint<Double>, profile: Profile): Constraint<Double> {
         if (isRunning()) {
+            val factor = activeBasalFactor()
+            val maxDailyBasal = profile.getMaxDailyBasal() * factor
             var maxBasal = preferences.get(DoubleKey.ApsMaxBasal)
-            if (maxBasal < profile.getMaxDailyBasal()) {
-                maxBasal = profile.getMaxDailyBasal()
+            if (maxBasal < maxDailyBasal) {
+                maxBasal = maxDailyBasal
                 absoluteRate.addReason(rh.gs(ApsStrings.increasing_max_basal), this)
             }
             absoluteRate.setIfSmaller(maxBasal, rh.gs(CoreUiStrings.limitingbasalratio, maxBasal, rh.gs(ApsStrings.maxvalueinpreferences)), this)
 
             // Check percentRate but absolute rate too, because we know real current basal in pump
             val maxBasalMultiplier = preferences.get(DoubleKey.ApsMaxCurrentBasalMultiplier)
-            val maxFromBasalMultiplier = floor(maxBasalMultiplier * profile.getBasal() * 100) / 100
+            val maxFromBasalMultiplier = floor(maxBasalMultiplier * profile.getBasal() * factor * 100) / 100
             absoluteRate.setIfSmaller(
                 maxFromBasalMultiplier,
                 rh.gs(CoreUiStrings.limitingbasalratio, maxFromBasalMultiplier, rh.gs(ApsStrings.max_basal_multiplier)),
                 this
             )
             val maxBasalFromDaily = preferences.get(DoubleKey.ApsMaxDailyMultiplier)
-            val maxFromDaily = floor(profile.getMaxDailyBasal() * maxBasalFromDaily * 100) / 100
+            val maxFromDaily = floor(maxDailyBasal * maxBasalFromDaily * 100) / 100
             absoluteRate.setIfSmaller(maxFromDaily, rh.gs(CoreUiStrings.limitingbasalratio, maxFromDaily, rh.gs(ApsStrings.max_daily_basal_multiplier)), this)
         }
         return absoluteRate

@@ -64,6 +64,41 @@ object HerinHorizon {
     fun minutes(id: String?): Int = OPTIONS[id?.trim()] ?: DEFAULT_MINUTES
 }
 
+/**
+ * Dynamic basal: while the glucose rises slightly, the SMB gets a bigger basal to work with.
+ *
+ * The factor is the duration of the insulin in hours (Apidra x2, Lyumjev/Fiasp x2.75, NovoRapid/Humalog/Aspart x3,
+ * Umuline/Actrapid x4). It applies only when ALL of these hold, otherwise it is 1:
+ *  - the glucose is fresh (under 10 minutes) and its arrow is the slight rise (45 degrees up);
+ *  - the glucose is at least the minimum glucose to deliver;
+ *  - the last run of the SMB, fresh too, predicted an eventual glucose above the target (the SMB itself wanted to correct).
+ */
+object HerinBasalBoost {
+
+    const val FRESH_MS = 10 * 60_000L
+
+    fun factorOf(horizonMinutes: Int): Double = max(1.0, horizonMinutes / 60.0)
+
+    fun factor(
+        now: Long,
+        glucoseTime: Long,
+        glucoseMgdl: Double,
+        trend: TrendArrow,
+        minBgMgdl: Double,
+        eventualBgMgdl: Double?,
+        eventualBgTime: Long,
+        targetMgdl: Double,
+        horizonMinutes: Int
+    ): Double {
+        if (now - glucoseTime >= FRESH_MS) return 1.0
+        if (trend != TrendArrow.FORTY_FIVE_UP) return 1.0
+        if (!glucoseMgdl.isFinite() || glucoseMgdl < minBgMgdl) return 1.0
+        if (eventualBgMgdl == null || !eventualBgMgdl.isFinite() || now - eventualBgTime > FRESH_MS) return 1.0
+        if (!targetMgdl.isFinite() || !(eventualBgMgdl > targetMgdl)) return 1.0
+        return factorOf(horizonMinutes)
+    }
+}
+
 /** The glucose under which Hérin delivers nothing: a setting from 80 to 160 mg/dL by 10, 120 by default. */
 object HerinMinBg {
 

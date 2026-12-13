@@ -139,6 +139,26 @@ class HerinPlugin(
     init {
         // The SMB engine runs the calculation for us: it must know it is allowed to when this plugin is the active one.
         smb.delegateOwner = this
+        smb.basalFactorProvider = { eventualBg, eventualBgTime, target -> basalFactor(eventualBg, eventualBgTime, target) }
+    }
+
+    /** The factor of the dynamic basal for this run of the SMB (1.0 when it does not apply). */
+    private suspend fun basalFactor(eventualBg: Double?, eventualBgTime: Long, targetMgdl: Double): Double {
+        if (!isEnabled() || !preferences.get(HerinBooleanKey.BasalDynamic)) return 1.0
+        val last = persistenceLayer.getLastGlucoseValue() ?: return 1.0
+        val k = HerinBasalBoost.factor(
+            now = dateUtil.now(),
+            glucoseTime = last.timestamp,
+            glucoseMgdl = last.value,
+            trend = last.trendArrow,
+            minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
+            eventualBgMgdl = eventualBg,
+            eventualBgTime = eventualBgTime,
+            targetMgdl = targetMgdl,
+            horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        )
+        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$k (flèche=${last.trendArrow} glycémie=${last.value} prédiction SMB=$eventualBg cible=$targetMgdl)")
+        return k
     }
 
     // Both the plugin base and the delegated APS interface have it: the plugin base answers (is Hérin selected?).
@@ -149,7 +169,7 @@ class HerinPlugin(
         title = TextRef.Literal("Algorithme Hérin"),
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
-            HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
+            HerinBooleanKey.BasalDynamic, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
