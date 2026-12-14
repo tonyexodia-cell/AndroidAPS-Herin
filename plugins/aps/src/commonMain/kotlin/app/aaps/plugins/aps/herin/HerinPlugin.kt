@@ -17,6 +17,8 @@ import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.constraints.PluginConstraints
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.HerinBolusLedger
+import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.interfaces.utils.TrendCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -108,6 +110,8 @@ class HerinPlugin(
     private val uel: UserEntryLogger,
     private val dateUtil: DateUtil,
     private val rxBus: RxBus,
+    private val iobCobCalculator: IobCobCalculator,
+    private val trendCalculator: TrendCalculator,
     config: Config,
     private val smb: OpenAPSSMBPlugin
 ) : HerinBolusLedger, APS by smb, PluginConstraints by smb, PluginBaseWithPreferences(
@@ -148,16 +152,20 @@ class HerinPlugin(
     private suspend fun basalFactor(): Double {
         if (!isEnabled() || !preferences.get(HerinBooleanKey.BasalDynamic)) return 1.0
         val last = persistenceLayer.getLastGlucoseValue() ?: return 1.0
+        // The arrow AAPS shows and uses, calculated from the recent glucose values: the arrow stored with the value comes from
+        // the glucose source and some sources (xDrip Web Follow) always send "flat". The stored arrow is only the fallback.
+        val computed = trendCalculator.getTrendArrow(iobCobCalculator.ads)
+        val arrow = computed ?: last.trendArrow
         val k = HerinBasalBoost.factor(
             now = dateUtil.now(),
             glucoseTime = last.timestamp,
             glucoseMgdl = last.value,
-            trend = last.trendArrow,
+            trend = arrow,
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
             horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         )
         val allowed = basalLimiter.allow(dateUtil.now(), k > 1.0, k)
-        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$k autorisé=$allowed (flèche=${last.trendArrow} glycémie=${last.value})")
+        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$k autorisé=$allowed (flèche=$arrow source=${if (computed != null) "AAPS" else "capteur"} flèche du capteur=${last.trendArrow} glycémie=${last.value})")
         return if (allowed) k else 1.0
     }
 
