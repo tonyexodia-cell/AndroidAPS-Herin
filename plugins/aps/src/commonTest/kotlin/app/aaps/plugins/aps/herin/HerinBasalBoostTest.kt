@@ -88,4 +88,14 @@ class HerinBasalBoostTest {
         assertEquals(false, l.allow(now, false, 3.0))
         assertEquals(false, l.allow(now, true, 1.0))
     }
+
+    @Test fun `basal ceiling setting`() {
+        assertEquals(0.0, HerinBasalCeiling.value(null), 1e-9)
+        assertEquals(0.0, HerinBasalCeiling.value("0"), 1e-9)
+        assertEquals(0.0, HerinBasalCeiling.value("abc"), 1e-9)
+        assertEquals(0.0, HerinBasalCeiling.value("99"), 1e-9)
+        assertEquals(3.5, HerinBasalCeiling.value("3.5"), 1e-9)
+        assertEquals(8.0, HerinBasalCeiling.value("8"), 1e-9)
+        assertEquals("0", HerinBasalCeiling.DEFAULT)
+    }
 }

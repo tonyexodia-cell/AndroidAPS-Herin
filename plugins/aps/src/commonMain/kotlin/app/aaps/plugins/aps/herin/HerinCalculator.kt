@@ -126,6 +126,18 @@ class HerinBasalLimiter {
     }
 }
 
+/**
+ * Basal ceiling (U/h) used only while the dynamic basal factor applies. "0" = off: the ceiling of AAPS stays. It is a
+ * Hérin setting, so it is not recalculated by the simple mode of AAPS. It never lowers the ceiling of AAPS.
+ */
+object HerinBasalCeiling {
+
+    const val DEFAULT = "0"
+    val OPTION_IDS = listOf("0", "3", "3.5", "4", "4.5", "5", "6", "7", "8")
+
+    fun value(id: String?): Double = id?.takeIf { it in OPTION_IDS }?.toDoubleOrNull() ?: 0.0
+}
+
 /** The glucose under which Hérin delivers nothing: a setting from 80 to 160 mg/dL by 10, 120 by default. */
 object HerinMinBg {
 

@@ -23,6 +23,7 @@ enum class HerinStringKey(
     Horizon("herin_horizon_hours", "3"),
     DLevel("herin_d_slots", HerinDLevel.DEFAULT_TEXT),
     DLevelMode("herin_d_level_mode", "manual"),
+    BasalMax("herin_basal_max", HerinBasalCeiling.DEFAULT),
     HypoState("herin_hypo_state", "");
 
     override val title: TextRef
@@ -35,6 +36,7 @@ enum class HerinStringKey(
                 Horizon   -> "Quel est votre insuline (C)"
                 DLevel -> "Hérin : niveau de D, plages horaires (mode manuel)"
                 DLevelMode -> "Hérin : niveau de D"
+                BasalMax -> "Basale dynamique : débit de basal max pendant le facteur"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
             }
         )
@@ -47,6 +49,7 @@ enum class HerinStringKey(
             Horizon   -> TextRef.Literal("Temps devant maintenant où Hérin regarde l'historique, choisi selon ton insuline : pour D et pour la prévention des hypos")
             DLevel -> TextRef.Literal("Hauteur de D dans l'historique, par plage horaire : 50 = médiane, 100 = valeurs les plus hautes (plus d'insuline), 0 = les plus basses. La plage est celle de l'heure C, c'est-à-dire du pic d'action de l'insuline, pas de l'injection. Format : début-fin:valeur, séparés par des virgules (heures de 0 à 24). Exemple : 0-6:25, 6-12:40, 12-14:30, 14-24:25 = 25 % de minuit à 6 h, 40 % de 6 h à 12 h, 30 % de 12 h à 14 h, 25 % de 14 h à minuit. Heure sans plage ou texte invalide : 25 %. Sans effet sur la cible temp dynamique")
             DLevelMode -> TextRef.Literal("Manuel : les plages horaires du champ ci-dessous. Automatique : calculé sur la médiane de glycémie de l'heure C (0 % à la glycémie minimale pour livrer, 50 % à 180 mg/dL). Sans assez de données, le manuel est utilisé")
+            BasalMax -> TextRef.Literal("Plafond de basale (U/h) uniquement pendant que la basale dynamique est appliquée. Le reste du temps, le plafond habituel d'AAPS s'applique. Jamais plus bas que le plafond d'AAPS. Fonctionne aussi en mode simple. Désactivé : le plafond d'AAPS reste le même")
             HypoState -> null
         }
     override val preferenceType: PreferenceType
@@ -60,7 +63,11 @@ enum class HerinStringKey(
 
     // The frequency of the hypo prevention is only shown while its switch is on.
     override val dependency: BooleanPreferenceKey?
-        get() = if (this == HypoThreshold) HerinBooleanKey.HypoPrevention else null
+        get() = when (this) {
+            HypoThreshold -> HerinBooleanKey.HypoPrevention
+            BasalMax      -> HerinBooleanKey.BasalDynamic
+            else          -> null
+        }
 
     override val validator: StringValidator
         get() = if (this == DLevel) StringValidator { value ->
@@ -93,6 +100,9 @@ enum class HerinStringKey(
                 "manual" to TextRef.Literal("Manuel : plages horaires"),
                 "auto" to TextRef.Literal("Automatique : médiane de l'heure (AGP)")
             )
+            BasalMax -> HerinBasalCeiling.OPTION_IDS.associateWith { id ->
+                TextRef.Literal(if (id == "0") "Désactivé (plafond d'AAPS)" else "$id U/h")
+            }
             Ledger, HypoState, DLevel -> emptyMap()
         }
 }

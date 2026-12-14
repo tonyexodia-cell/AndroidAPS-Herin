@@ -137,6 +137,10 @@ open class OpenAPSSMBPlugin(
     @kotlin.concurrent.Volatile
     var basalFactorProvider: (suspend () -> Double)? = null
 
+    /** Hérin: basal ceiling (U/h) while the factor applies, 0 when not set. */
+    @kotlin.concurrent.Volatile
+    var basalCeilingProvider: (() -> Double)? = null
+
     @kotlin.concurrent.Volatile
     private var basalFactor: Double = 1.0
 
@@ -534,6 +538,14 @@ open class OpenAPSSMBPlugin(
             if (maxBasal < maxDailyBasal) {
                 maxBasal = maxDailyBasal
                 absoluteRate.addReason(rh.gs(ApsStrings.increasing_max_basal), this)
+            }
+            if (factor > 1.0) {
+                // Hérin: while the factor applies, its own ceiling replaces the one of AAPS if it is higher (never lower).
+                val ceiling = (basalCeilingProvider?.invoke() ?: 0.0).coerceAtMost(hardLimits.maxBasal())
+                if (ceiling > maxBasal) {
+                    maxBasal = ceiling
+                    absoluteRate.addReason("Hérin : plafond de la basale dynamique", this)
+                }
             }
             absoluteRate.setIfSmaller(maxBasal, rh.gs(CoreUiStrings.limitingbasalratio, maxBasal, rh.gs(ApsStrings.maxvalueinpreferences)), this)
 

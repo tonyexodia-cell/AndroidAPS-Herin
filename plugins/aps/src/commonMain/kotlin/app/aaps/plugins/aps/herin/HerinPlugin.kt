@@ -144,6 +144,7 @@ class HerinPlugin(
         // The SMB engine runs the calculation for us: it must know it is allowed to when this plugin is the active one.
         smb.delegateOwner = this
         smb.basalFactorProvider = { basalFactor() }
+        smb.basalCeilingProvider = { HerinBasalCeiling.value(preferences.get(HerinStringKey.BasalMax)) }
     }
 
     /** The factor of the dynamic basal for this run of the SMB (1.0 when it does not apply). */
@@ -177,7 +178,7 @@ class HerinPlugin(
         title = TextRef.Literal("Algorithme Hérin"),
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
-            HerinBooleanKey.BasalDynamic, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
+            HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
