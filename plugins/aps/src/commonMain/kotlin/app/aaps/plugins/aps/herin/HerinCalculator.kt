@@ -93,6 +93,10 @@ object HerinBasalBoost {
         if (!glucoseMgdl.isFinite() || glucoseMgdl < minBgMgdl) return 1.0
         return factorOf(horizonMinutes)
     }
+
+    /** D (what Hérin expects at C) is above the high target at C. D = 0 means no D (not enough history): not above. */
+    fun dAboveTarget(dMgdl: Double, highTargetMgdl: Double): Boolean =
+        dMgdl.isFinite() && highTargetMgdl.isFinite() && dMgdl > 0.0 && dMgdl > highTargetMgdl
 }
 
 /**

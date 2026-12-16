@@ -98,4 +98,12 @@ class HerinBasalBoostTest {
         assertEquals(8.0, HerinBasalCeiling.value("8"), 1e-9)
         assertEquals("0", HerinBasalCeiling.DEFAULT)
     }
+
+    @Test fun `d must be above the high target at c`() {
+        assertEquals(true, HerinBasalBoost.dAboveTarget(160.0, 140.0))
+        assertEquals(false, HerinBasalBoost.dAboveTarget(140.0, 140.0))
+        assertEquals(false, HerinBasalBoost.dAboveTarget(120.0, 140.0))
+        assertEquals(false, HerinBasalBoost.dAboveTarget(0.0, -1.0)) // no D (not enough history)
+        assertEquals(false, HerinBasalBoost.dAboveTarget(Double.NaN, 140.0))
+    }
 }

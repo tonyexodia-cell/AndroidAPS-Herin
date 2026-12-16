@@ -19,6 +19,7 @@ enum class HerinStringKey(
     DMode("herin_d_mode", "all_days"),
     Ledger("herin_bolus_ledger", ""),
     HypoThreshold("herin_hypo_threshold", "80"),
+    HypoMaxTarget("herin_hypo_max_target", HerinHypo.DEFAULT_MAX_TARGET.toString()),
     MinBg("herin_min_bg", "120"),
     Horizon("herin_horizon_hours", "3"),
     DLevel("herin_d_slots", HerinDLevel.DEFAULT_TEXT),
@@ -32,6 +33,7 @@ enum class HerinStringKey(
                 DMode     -> "Hérin : calcul de D"
                 Ledger    -> "Hérin : registre interne des bolus"
                 HypoThreshold -> "Cible temp dynamique : seuil d'hypoglycémie"
+                HypoMaxTarget -> "Cible temp dynamique : plafond de la cible"
                 MinBg     -> "Hérin : glycémie minimale pour livrer"
                 Horizon   -> "Quel est votre insuline (C)"
                 DLevel -> "Hérin : niveau de D, plages horaires (mode manuel)"
@@ -45,6 +47,7 @@ enum class HerinStringKey(
             DMode     -> TextRef.Literal("Un seul mode, ou les deux avec la moyenne de leurs résultats")
             Ledger    -> null
             HypoThreshold -> TextRef.Literal("Une valeur passée sous ce seuil (mg/dL) compte comme une hypo")
+            HypoMaxTarget -> TextRef.Literal("La cible temporaire dynamique ne dépasse jamais cette valeur (mg/dL). Elle sert aussi de plafond à la cible prévue pour C dans la basale dynamique et le niveau de D automatique. Une cible déjà plus haute dans le profil n'est jamais baissée")
             MinBg     -> TextRef.Literal("Sous cette glycémie actuelle (mg/dL), Hérin ne livre aucun bolus")
             Horizon   -> TextRef.Literal("Temps devant maintenant où Hérin regarde l'historique, choisi selon ton insuline : pour D et pour la prévention des hypos")
             DLevel -> TextRef.Literal("Hauteur de D dans l'historique, par plage horaire : 50 = médiane, 100 = valeurs les plus hautes (plus d'insuline), 0 = les plus basses. La plage est celle de l'heure C, c'est-à-dire du pic d'action de l'insuline, pas de l'injection. Format : début-fin:valeur, séparés par des virgules (heures de 0 à 24). Exemple : 0-6:25, 6-12:40, 12-14:30, 14-24:25 = 25 % de minuit à 6 h, 40 % de 6 h à 12 h, 30 % de 12 h à 14 h, 25 % de 14 h à minuit. Heure sans plage ou texte invalide : 25 %. Sans effet sur la cible temp dynamique")
@@ -64,7 +67,7 @@ enum class HerinStringKey(
     // The frequency of the hypo prevention is only shown while its switch is on.
     override val dependency: BooleanPreferenceKey?
         get() = when (this) {
-            HypoThreshold -> HerinBooleanKey.HypoPrevention
+            HypoThreshold, HypoMaxTarget -> HerinBooleanKey.HypoPrevention
             BasalMax      -> HerinBooleanKey.BasalDynamic
             else          -> null
         }
@@ -85,6 +88,7 @@ enum class HerinStringKey(
             )
 
             HypoThreshold -> HerinHypo.THRESHOLD_OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
+            HypoMaxTarget -> HerinHypo.MAX_TARGET_OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
             MinBg     -> HerinMinBg.OPTIONS.associate { it.toString() to TextRef.Literal("$it mg/dL") }
             Horizon   -> HerinHorizon.OPTIONS.keys.associateWith {
                 TextRef.Literal(

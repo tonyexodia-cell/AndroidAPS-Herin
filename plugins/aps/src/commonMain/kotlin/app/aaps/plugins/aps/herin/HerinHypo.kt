@@ -17,7 +17,7 @@ data class HerinHypoWindow(val end: Long, val x: Double, val ownTimestamp: Long)
  * Hypo prevention. Looks at the same hour (C = now + N h, 3 by default, the same setting as D) in the past, in the mode chosen in the Hérin settings
  * (same weekday over 8 weeks, or every day over 30 days), one value per period like D. The values under
  * the threshold (setting: 80, 85, 90, 95 or 100, 80 by default) are the hypos. With at least one: Y = the sum of (threshold - each hypo),
- * X = profile target + Y, never above the cap setting (160, 170 or 180). Hérin then holds a temporary target at X for
+ * X = profile target + Y, never above the cap setting (110 to 160, 160 by default). Hérin then holds a temporary target at X for
  * the horizon setting (2 h, 2 h 45, 3 h or 4 h). Nothing here delivers insulin.
  */
 object HerinHypo {
@@ -28,8 +28,11 @@ object HerinHypo {
 
     fun threshold(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in THRESHOLD_OPTIONS } ?: THRESHOLD_MGDL.toInt()).toDouble()
 
-    /** The cap of X (mg/dL): fixed, no setting. */
+    /** The cap of X (mg/dL): a setting with these choices, 160 by default. */
+    val MAX_TARGET_OPTIONS = listOf(110, 120, 130, 140, 150, 160)
     const val DEFAULT_MAX_TARGET = 160
+
+    fun maxTarget(id: String?): Double = (id?.toIntOrNull()?.takeIf { it in MAX_TARGET_OPTIONS } ?: DEFAULT_MAX_TARGET).toDouble()
 
     /** A new X that differs less than this from the running one does not replace the running target. */
     const val SAME_TARGET_TOLERANCE = 1.0

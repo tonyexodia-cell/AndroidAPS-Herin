@@ -171,4 +171,13 @@ class HerinHypoTest {
     @Test fun `hypo search cycle is fixed at 6 minutes`() {
         assertEquals(6 * 60_000L, HerinFrequency.HYPO_CYCLE_MS)
     }
+
+    @Test fun `cap of the dynamic target setting`() {
+        assertEquals(160.0, HerinHypo.maxTarget(null), 1e-9)
+        assertEquals(160.0, HerinHypo.maxTarget("abc"), 1e-9)
+        assertEquals(160.0, HerinHypo.maxTarget("999"), 1e-9)
+        assertEquals(160.0, HerinHypo.maxTarget("180"), 1e-9) // above the choices: back to the default
+        assertEquals(110.0, HerinHypo.maxTarget("110"), 1e-9)
+        assertEquals(130.0, HerinHypo.maxTarget("130"), 1e-9)
+    }
 }

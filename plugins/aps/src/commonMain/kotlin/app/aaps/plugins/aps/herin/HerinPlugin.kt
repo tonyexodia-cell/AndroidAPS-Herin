@@ -18,6 +18,7 @@ import app.aaps.core.interfaces.constraints.PluginConstraints
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.HerinBolusLedger
 import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.utils.TrendCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -157,16 +158,26 @@ class HerinPlugin(
         // the glucose source and some sources (xDrip Web Follow) always send "flat". The stored arrow is only the fallback.
         val computed = trendCalculator.getTrendArrow(iobCobCalculator.ads)
         val arrow = computed ?: last.trendArrow
-        val k = HerinBasalBoost.factor(
-            now = dateUtil.now(),
+        val now = dateUtil.now()
+        val kRaw = HerinBasalBoost.factor(
+            now = now,
             glucoseTime = last.timestamp,
             glucoseMgdl = last.value,
             trend = arrow,
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
             horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         )
-        val allowed = basalLimiter.allow(dateUtil.now(), k > 1.0, k)
-        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$k autorisé=$allowed (flèche=$arrow source=${if (computed != null) "AAPS" else "capteur"} flèche du capteur=${last.trendArrow} glycémie=${last.value})")
+        // Last condition, checked only when the others hold: D must be above the high target at C. Without D (not enough
+        // history) there is nothing to say it is above: no factor. The budget is not used when this condition fails.
+        var k = kRaw
+        var dText = ""
+        if (kRaw > 1.0) {
+            val dh = dAndHighTargetAtC(now)
+            dText = " D=${dh?.first} cible haute à C=${dh?.second}"
+            if (dh == null || !HerinBasalBoost.dAboveTarget(dh.first, dh.second)) k = 1.0
+        }
+        val allowed = basalLimiter.allow(now, k > 1.0, k)
+        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$kRaw autorisé=$allowed (flèche=$arrow source=${if (computed != null) "AAPS" else "capteur"} glycémie=${last.value}$dText)")
         return if (allowed) k else 1.0
     }
 
@@ -178,7 +189,7 @@ class HerinPlugin(
         title = TextRef.Literal("Algorithme Hérin"),
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
-            HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinBooleanKey.BolusBeeps,
+            HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
@@ -303,7 +314,7 @@ class HerinPlugin(
         val history = persistenceLayer
             .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
             .map { HerinGlucose(it.timestamp, it.value) }
-        val maxTarget = HerinHypo.DEFAULT_MAX_TARGET.toDouble()
+        val maxTarget = HerinHypo.maxTarget(preferences.get(HerinStringKey.HypoMaxTarget))
         val threshold = HerinHypo.threshold(preferences.get(HerinStringKey.HypoThreshold))
         val horizon = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         val found = HerinHypo.compute(now, history, profileTarget, mode, maxTarget, horizonMinutes = horizon, thresholdMgdl = threshold)
@@ -360,12 +371,16 @@ class HerinPlugin(
     private suspend fun targetAtC(now: Long, profileTarget: Double, history: List<HerinGlucose>, mode: HerinMode, horizonMin: Int): Double {
         val c = now + T.mins(horizonMin.toLong()).msecs()
         persistenceLayer.getTemporaryTargetActiveAt(c)?.let { return it.target() }
-        if (!preferences.get(HerinBooleanKey.HypoPrevention)) return profileTarget
-        val found = HerinHypo.compute(
-            now, history, profileTarget, mode, HerinHypo.DEFAULT_MAX_TARGET.toDouble(),
+        return dynamicTargetAtC(now, history, mode, horizonMin, profileTarget)?.let { maxOf(it, profileTarget) } ?: profileTarget
+    }
+
+    /** The target the dynamic temp target (hypo prevention) would hold for C, or null when that module is off or finds nothing. */
+    private suspend fun dynamicTargetAtC(now: Long, history: List<HerinGlucose>, mode: HerinMode, horizonMin: Int, profileTarget: Double): Double? {
+        if (!preferences.get(HerinBooleanKey.HypoPrevention)) return null
+        return HerinHypo.compute(
+            now, history, profileTarget, mode, HerinHypo.maxTarget(preferences.get(HerinStringKey.HypoMaxTarget)),
             horizonMinutes = horizonMin, thresholdMgdl = HerinHypo.threshold(preferences.get(HerinStringKey.HypoThreshold))
-        )
-        return if (found != null) maxOf(found.x, profileTarget) else profileTarget
+        )?.x
     }
 
     private suspend fun tickLocked() {
@@ -432,6 +447,52 @@ class HerinPlugin(
     }
 
     /**
+     * The level of D (percentile) for the delivery at C: manual slots, or automatic (with the manual level as the fallback).
+     * Manual slots are always read: they are the level of the manual mode and the fallback of the automatic one.
+     */
+    private suspend fun dLevelAt(now: Long, profile: Profile, history: List<HerinGlucose>, mode: HerinMode, horizonMin: Int): Double {
+        val manualLevel = HerinDLevel.levelAt(preferences.get(HerinStringKey.DLevel), now, horizonMin)
+        return if (preferences.get(HerinStringKey.DLevelMode) == "auto")
+            run {
+                val levelTarget = targetAtC(now, profile.getTargetMgdl(), history, mode, horizonMin)
+                val isf = profile.getIsfMgdl("Herin")
+                HerinDLevel.autoLevel(now, history, mode, horizonMinutes = horizonMin, targetMgdl = levelTarget, isfMgdl = isf)
+                    .also {
+                        aapsLogger.debug(
+                            LTag.APS,
+                            "Herin niveau D auto=${it ?: "pas assez de données, manuel"} manuel=$manualLevel cible à C=$levelTarget ISF=$isf (0 % à $levelTarget, 50 % à ${levelTarget + HerinDLevel.AUTO_ISF_FACTOR * isf})"
+                        )
+                    } ?: manualLevel
+            }
+        else manualLevel
+    }
+
+    /**
+     * D (the one Hérin would use for a delivery now) and the high target in force at C, for the dynamic basal.
+     * The high target at C: a temporary target still running at C, else the target planned by the dynamic temp target
+     * module for C (hypo prevention on), else the high target of the profile at C.
+     * Null when the profile is missing.
+     */
+    private suspend fun dAndHighTargetAtC(now: Long): Pair<Double, Double>? {
+        val profile = profileFunction.getProfile() ?: return null
+        val mode = HerinMode.fromId(preferences.get(HerinStringKey.DMode))
+        val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        val history = persistenceLayer
+            .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
+            .map { HerinGlucose(it.timestamp, it.value) }
+        val level = dLevelAt(now, profile, history, mode, horizonMin)
+        val d = HerinCalculator.computeD(now, history, mode, horizonMinutes = horizonMin, level = level)
+        val c = now + T.mins(horizonMin.toLong()).msecs()
+        // Same order as the target used for the automatic level of D: a temp target still running at C, else the target the
+        // dynamic temp target module plans for C (never under the profile), else the high target of the profile at C.
+        val profileHigh = profile.getTargetHighMgdl(c)
+        val high = persistenceLayer.getTemporaryTargetActiveAt(c)?.highTarget
+            ?: dynamicTargetAtC(now, history, mode, horizonMin, profile.getTargetMgdl())?.let { maxOf(it, profileHigh) }
+            ?: profileHigh
+        return d to high
+    }
+
+    /**
      * The whole calculation, with the data of this moment: glucose, trend, history, target, ISF and IOB.
      * [Plan.units] is already rounded down to the pump step; 0.0 means nothing to deliver now.
      */
@@ -450,21 +511,7 @@ class HerinPlugin(
         val target = tempTarget?.target() ?: profile.getTargetMgdl()
 
         val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
-        // Manual slots are always read: they are the level of the manual mode and the fallback of the automatic one.
-        val manualLevel = HerinDLevel.levelAt(preferences.get(HerinStringKey.DLevel), now, horizonMin)
-        val dLevel = if (preferences.get(HerinStringKey.DLevelMode) == "auto")
-            run {
-                val levelTarget = targetAtC(now, profile.getTargetMgdl(), history, mode, horizonMin)
-                val isf = profile.getIsfMgdl("Herin")
-                HerinDLevel.autoLevel(now, history, mode, horizonMinutes = horizonMin, targetMgdl = levelTarget, isfMgdl = isf)
-                    .also {
-                        aapsLogger.debug(
-                            LTag.APS,
-                            "Herin niveau D auto=${it ?: "pas assez de données, manuel"} manuel=$manualLevel cible à C=$levelTarget ISF=$isf (0 % à $levelTarget, 50 % à ${levelTarget + HerinDLevel.AUTO_ISF_FACTOR * isf})"
-                        )
-                    } ?: manualLevel
-            }
-        else manualLevel
+        val dLevel = dLevelAt(now, profile, history, mode, horizonMin)
 
         val result = HerinCalculator.compute(
             now = now,
