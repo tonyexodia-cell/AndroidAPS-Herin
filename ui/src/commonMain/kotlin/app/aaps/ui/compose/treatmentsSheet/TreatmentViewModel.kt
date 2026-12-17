@@ -9,7 +9,9 @@ import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.appInitializedFlow
+import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
+import app.aaps.core.interfaces.iob.HerinMealAdvisor
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.navigation.ElementType
@@ -67,8 +69,16 @@ class TreatmentViewModel(
     private val rxBus: RxBus,
     private val aapsLogger: AAPSLogger,
     private val dexcomBoyda: DexcomBoyda,
-    private val elementAvailability: ElementAvailability
+    private val elementAvailability: ElementAvailability,
+    // Only for the Hérin meal estimate (experimental): sends the meal bolus.
+    val masterActionExecutor: MasterActionExecutor
 ) : ViewModel() {
+
+    /** The Hérin meal estimate, only when the Hérin algorithm is the selected one. */
+    fun mealAdvisor(): HerinMealAdvisor? =
+        activePlugin.getSpecificPluginsListByInterface(HerinMealAdvisor::class)
+            .filterIsInstance<HerinMealAdvisor>()
+            .firstOrNull { it.mealAdvisorAvailable() }
 
     private val _uiState = MutableStateFlow(TreatmentUiState())
     val uiState: StateFlow<TreatmentUiState> = _uiState.asStateFlow()

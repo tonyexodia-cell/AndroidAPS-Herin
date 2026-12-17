@@ -25,6 +25,9 @@ enum class HerinStringKey(
     DLevel("herin_d_slots", HerinDLevel.DEFAULT_TEXT),
     DLevelMode("herin_d_level_mode", "manual"),
     BasalMax("herin_basal_max", HerinBasalCeiling.DEFAULT),
+    MealCount("herin_meal_count", HerinMeal.DEFAULT_MEALS),
+    MealDayStart("herin_meal_day_start", HerinMeal.DEFAULT_DAY_START),
+    MealLog("herin_meal_log", ""),
     HypoState("herin_hypo_state", "");
 
     override val title: TextRef
@@ -39,6 +42,9 @@ enum class HerinStringKey(
                 DLevel -> "Hérin : niveau de D, plages horaires (mode manuel)"
                 DLevelMode -> "Hérin : niveau de D"
                 BasalMax -> "Basale dynamique : débit de basal max pendant le facteur"
+                MealCount -> "Estimation insuline repas : nombre de repas par jour"
+                MealDayStart -> "Estimation insuline repas : heure de début de journée"
+                MealLog -> "Hérin : registre interne des repas"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
             }
         )
@@ -53,16 +59,18 @@ enum class HerinStringKey(
             DLevel -> TextRef.Literal("Hauteur de D dans l'historique, par plage horaire : 50 = médiane, 100 = valeurs les plus hautes (plus d'insuline), 0 = les plus basses. La plage est celle de l'heure C, c'est-à-dire du pic d'action de l'insuline, pas de l'injection. Format : début-fin:valeur, séparés par des virgules (heures de 0 à 24). Exemple : 0-6:25, 6-12:40, 12-14:30, 14-24:25 = 25 % de minuit à 6 h, 40 % de 6 h à 12 h, 30 % de 12 h à 14 h, 25 % de 14 h à minuit. Heure sans plage ou texte invalide : 25 %. Sans effet sur la cible temp dynamique")
             DLevelMode -> TextRef.Literal("Manuel : les plages horaires du champ ci-dessous. Automatique : calculé sur la médiane de glycémie de l'heure C (0 % à la glycémie minimale pour livrer, 50 % à 180 mg/dL). Sans assez de données, le manuel est utilisé")
             BasalMax -> TextRef.Literal("Plafond de basale (U/h) uniquement pendant que la basale dynamique est appliquée. Le reste du temps, le plafond habituel d'AAPS s'applique. Jamais plus bas que le plafond d'AAPS. Fonctionne aussi en mode simple. Désactivé : le plafond d'AAPS reste le même")
-            HypoState -> null
+            MealCount -> TextRef.Literal("Expérimental. L'insuline des repas de la journée (dose totale moyenne moins la basale du profil) est partagée en autant de repas")
+            MealDayStart -> TextRef.Literal("Expérimental. À cette heure, le compteur de repas repart à zéro et l'insuline déjà injectée est comptée depuis cette heure")
+            MealLog, HypoState -> null
         }
     override val preferenceType: PreferenceType
-        get() = if (this == Ledger || this == HypoState || this == DLevel) PreferenceType.TEXT_FIELD else PreferenceType.LIST
+        get() = if (this == Ledger || this == HypoState || this == MealLog || this == DLevel) PreferenceType.TEXT_FIELD else PreferenceType.LIST
     override val isPassword: Boolean = false
     override val isPin: Boolean = false
 
     // The record of Hérin's boluses belongs to this install and this pump: not exported.
     override val exportable: Boolean
-        get() = this != Ledger && this != HypoState
+        get() = this != Ledger && this != HypoState && this != MealLog
 
     // The frequency of the hypo prevention is only shown while its switch is on.
     override val dependency: BooleanPreferenceKey?
@@ -107,6 +115,8 @@ enum class HerinStringKey(
             BasalMax -> HerinBasalCeiling.OPTION_IDS.associateWith { id ->
                 TextRef.Literal(if (id == "0") "Désactivé (plafond d'AAPS)" else "$id U/h")
             }
-            Ledger, HypoState, DLevel -> emptyMap()
+            MealCount -> HerinMeal.MEALS_OPTIONS.associate { it.toString() to TextRef.Literal("$it repas par jour") }
+            MealDayStart -> HerinMeal.DAY_START_OPTIONS.associate { it.toString() to TextRef.Literal("$it h") }
+            Ledger, HypoState, MealLog, DLevel -> emptyMap()
         }
 }

@@ -84,7 +84,7 @@ internal class TreatmentViewModelTest {
         whenever(config.appInitialized).thenAnswer { initProgress.value.done && !initProgress.value.reconfiguring }
         sut = TreatmentViewModel(
             rh, preferences, activePlugin, config, profileFunction, loop, iobCobCalculator,
-            constraintChecker, quickWizard, rxBus, aapsLogger, dexcomBoyda, elementAvailability
+            constraintChecker, quickWizard, rxBus, aapsLogger, dexcomBoyda, elementAvailability, mock()
         )
     }
 

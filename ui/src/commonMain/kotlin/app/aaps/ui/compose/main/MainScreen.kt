@@ -158,6 +158,7 @@ fun MainScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var showTreatmentSheet by remember { mutableStateOf(false) }
+    var showMealDialog by remember { mutableStateOf(false) }
     var showAutomationSheet by remember { mutableStateOf(false) }
     var showLoopActionSheet by remember { mutableStateOf(false) }
     val automationState by scenesViewModel.uiState.collectAsStateWithLifecycle()
@@ -516,9 +517,23 @@ fun MainScreen(
             isDexcomSource = treatmentState.isDexcomSource,
             showSettingsIcon = treatmentState.showSettingsIcon,
             quickWizardItems = treatmentState.quickWizardItems,
+            showMeal = treatmentViewModel.mealAdvisor() != null,
+            onMealClick = { showMealDialog = true },
             onNavigate = onNavigate,
             treatmentButtonsDef = treatmentButtonsDef,
         )
+    }
+
+    // Hérin meal estimate (experimental)
+    if (showMealDialog) {
+        val mealAdvisor = treatmentViewModel.mealAdvisor()
+        if (mealAdvisor != null) {
+            app.aaps.ui.compose.treatments.MealEstimateDialog(
+                advisor = mealAdvisor,
+                executor = treatmentViewModel.masterActionExecutor,
+                onDismiss = { showMealDialog = false }
+            )
+        } else showMealDialog = false
     }
 
     // Automation bottom sheet

@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +64,9 @@ fun TreatmentBottomSheet(
     showCalculator: Boolean,
     isDexcomSource: Boolean,
     showSettingsIcon: Boolean,
+    // Hérin meal estimate (experimental), shown only with the Hérin algorithm
+    showMeal: Boolean = false,
+    onMealClick: () -> Unit = {},
     // QuickWizard
     quickWizardItems: List<QuickWizardItem>,
     // Callbacks
@@ -96,6 +100,8 @@ fun TreatmentBottomSheet(
                 showCalculator = showCalculator,
                 isDexcomSource = isDexcomSource,
                 showSettingsIcon = showSettingsIcon,
+                showMeal = showMeal,
+                onMealClick = onMealClick,
                 onSettingsClick = { showSettings = true }
             )
         }
@@ -118,7 +124,9 @@ internal fun TreatmentSelectionContent(
     showCalculator: Boolean,
     isDexcomSource: Boolean,
     showSettingsIcon: Boolean,
-    onSettingsClick: () -> Unit
+    onSettingsClick: () -> Unit,
+    showMeal: Boolean = false,
+    onMealClick: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -282,6 +290,34 @@ internal fun TreatmentSelectionContent(
                 disabledAlpha = disabledAlpha,
                 onDismiss = onDismiss,
                 onClick = { onNavigate(NavigationRequest.Element(ElementType.BOLUS_WIZARD)) }
+            )
+        }
+
+        // Hérin meal estimate (experimental)
+        if (showMeal) {
+            val mealEnabled = editingEnabled
+            val mealColor = MaterialTheme.colorScheme.primary
+            ListItem(
+                headlineContent = {
+                    Text(
+                        text = "Estimation insuline repas",
+                        color = if (mealEnabled) mealColor else MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        text = "Hérin, expérimental",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                leadingContent = {
+                    TonalIcon(icon = Icons.Filled.Restaurant, color = mealColor, enabled = mealEnabled)
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = if (mealEnabled) Modifier.clickable {
+                    onDismiss()
+                    onMealClick()
+                } else Modifier
             )
         }
     }

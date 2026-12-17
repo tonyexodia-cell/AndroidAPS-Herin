@@ -5,6 +5,7 @@ import app.aaps.core.data.model.iobCalc
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TE
+import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.time.T
@@ -17,6 +18,12 @@ import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.constraints.PluginConstraints
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.HerinBolusLedger
+import app.aaps.core.interfaces.iob.HerinMealAdvisor
+import app.aaps.core.interfaces.iob.HerinMealEstimate
+import app.aaps.core.interfaces.stats.TddCalculator
+import app.aaps.core.data.time.SystemTimeZone
+import app.aaps.core.interfaces.utils.MidnightTime
+import app.aaps.core.objects.extensions.round
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.utils.TrendCalculator
@@ -58,6 +65,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import dev.zacsweers.metro.IntKey as MetroIntKey
 
@@ -113,9 +121,10 @@ class HerinPlugin(
     private val rxBus: RxBus,
     private val iobCobCalculator: IobCobCalculator,
     private val trendCalculator: TrendCalculator,
+    private val tddCalculator: TddCalculator,
     config: Config,
     private val smb: OpenAPSSMBPlugin
-) : HerinBolusLedger, APS by smb, PluginConstraints by smb, PluginBaseWithPreferences(
+) : HerinBolusLedger, HerinMealAdvisor, APS by smb, PluginConstraints by smb, PluginBaseWithPreferences(
     pluginDescription = PluginDescription()
         .mainType(PluginType.APS)
         .composeContent { plugin ->
@@ -190,6 +199,7 @@ class HerinPlugin(
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
             HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps,
+            HerinStringKey.MealCount, HerinStringKey.MealDayStart,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
@@ -671,6 +681,91 @@ class HerinPlugin(
         if (text == lastReason) return // a cycle waiting for data comes back every few seconds: log it once
         lastReason = text
         aapsLogger.debug(LTag.APS, lastReason)
+    }
+
+
+    // ---- Meal insulin estimate (experimental) ----
+
+    override fun mealAdvisorAvailable(): Boolean = isEnabled()
+
+    override val mealNote: String = HerinMeal.NOTE
+
+    // The meals are counted from our own record: the note of a bolus is not kept by every pump driver.
+    private fun mealLog(): List<Long> = preferences.get(HerinStringKey.MealLog).split(',').mapNotNull { it.trim().toLongOrNull() }
+
+    private fun saveMealLog(times: List<Long>) = preferences.put(HerinStringKey.MealLog, times.joinToString(","))
+
+    override fun mealRecord(): Long {
+        val now = dateUtil.now()
+        saveMealLog(mealLog().filter { it > now - T.days(3).msecs() } + now)
+        return now
+    }
+
+    override fun mealForget(time: Long) = saveMealLog(mealLog().filterNot { it == time })
+
+    /** Start of the meal day: the chosen hour, the last one that is not in the future. */
+    private fun mealDayStart(now: Long): Long {
+        val tz = SystemTimeZone.current()
+        val startHour = HerinMeal.dayStartHour(preferences.get(HerinStringKey.MealDayStart))
+        val midnight = MidnightTime.before(now, tz)
+        var dayStart = midnight + T.hours(startHour.toLong()).msecs()
+        if (dayStart > now) dayStart = MidnightTime.before(midnight - 1, tz) + T.hours(startHour.toLong()).msecs()
+        return dayStart
+    }
+
+    override fun mealRemoveLast(): Boolean {
+        val log = mealLog()
+        val last = log.filter { it >= mealDayStart(dateUtil.now()) }.maxOrNull() ?: return false
+        saveMealLog(log.filterNot { it == last })
+        return true
+    }
+
+    override suspend fun estimateMeal(): HerinMealEstimate {
+        val profile = profileFunction.getProfile() ?: return HerinMealEstimate(null, "Profil absent")
+        val now = dateUtil.now()
+        val tz = SystemTimeZone.current()
+        // Whole days before today, oldest first (the sparse array is sorted by day).
+        val days = tddCalculator.calculate(7, true)
+        val totals = buildList {
+            if (days != null) for (i in 0 until days.size()) {
+                val t = days.valueAt(i)
+                add(if (t.totalAmount > 0.0) t.totalAmount else t.basalAmount + t.bolusAmount)
+            }
+        }
+        val dtq = HerinMeal.dtq(totals) ?: return HerinMealEstimate(null, "Pas assez d'historique : aucun jour complet de dose totale")
+        val a2 = HerinMeal.a2(dtq, profile.baseBasalSum())
+        val meals = HerinMeal.meals(preferences.get(HerinStringKey.MealCount))
+        val c2 = a2 / meals
+
+        // The day of the meals starts at the chosen hour (the last one that is not in the future).
+        val dayStart = mealDayStart(now)
+
+        val delivered = tddCalculator.calculateInterval(dayStart, now, true)?.let {
+            if (it.totalAmount > 0.0) it.totalAmount else it.basalAmount + it.bolusAmount
+        } ?: 0.0
+        val basalElapsed = HerinMeal.basalBetween(dayStart, now) { t -> profileFunction.getProfile(t)?.getBasal(t) ?: profile.getBasal(t) }
+        val iob = iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob
+        val done = mealLog().count { it in dayStart..now }
+        val meal = done + 1
+        val pump = activePlugin.activePump
+        val step = pump.bolusStepSize(max(c2, 1.0))
+        val units = HerinMeal.dose(a2, meals, meal, delivered, basalElapsed, iob, step)
+        val unitsWithoutIob = HerinMeal.dose(a2, meals, meal, delivered, basalElapsed, 0.0, step)
+        aapsLogger.debug(LTag.APS, "Herin repas: DTQ=$dtq A2=$a2 C2=$c2 repas=$meal injecté=$delivered basale écoulée=$basalElapsed D=${delivered - basalElapsed} IA=$iob dose=$units")
+
+        val last = persistenceLayer.getLastGlucoseValue()
+        val arrow = trendCalculator.getTrendArrow(iobCobCalculator.ads) ?: last?.trendArrow
+        val warnings = buildList {
+            if (last == null) add("Aucune glycémie")
+            else {
+                if (now - last.timestamp > T.mins(10).msecs()) add("Glycémie ancienne (plus de 10 min)")
+                if (last.value < HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg))) add("Glycémie sous le minimum pour livrer (${last.value.toInt()} mg/dL)")
+            }
+            if (arrow == TrendArrow.FORTY_FIVE_DOWN || arrow == TrendArrow.SINGLE_DOWN || arrow == TrendArrow.DOUBLE_DOWN || arrow == TrendArrow.TRIPLE_DOWN)
+                add("La glycémie baisse (${arrow.symbol})")
+        }
+        val glucoseText = last?.let { "${it.value.toInt()} mg/dL ${arrow?.symbol ?: ""}".trim() }
+        return HerinMealEstimate(units, null, dtq, a2, c2, meal, delivered - basalElapsed, iob, glucoseText, warnings, step, unitsWithoutIob)
     }
 
     private companion object {
