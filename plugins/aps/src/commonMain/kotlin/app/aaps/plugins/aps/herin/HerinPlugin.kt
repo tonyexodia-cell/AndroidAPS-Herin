@@ -765,7 +765,7 @@ class HerinPlugin(
                 add("La glycémie baisse (${arrow.symbol})")
         }
         val glucoseText = last?.let { "${it.value.toInt()} mg/dL ${arrow?.symbol ?: ""}".trim() }
-        return HerinMealEstimate(units, null, dtq, a2, c2, meal, delivered - basalElapsed, iob, glucoseText, warnings, step, unitsWithoutIob)
+        return HerinMealEstimate(units, null, dtq, a2, c2, meal, delivered - basalElapsed, iob, glucoseText, warnings, step, unitsWithoutIob, profile.getIc(now))
     }
 
     private companion object {

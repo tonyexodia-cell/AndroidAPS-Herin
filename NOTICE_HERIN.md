@@ -235,7 +235,8 @@ Une aide pour estimer l'insuline d'un repas. **Expérimentale** : elle ne rempla
 Menu **Traitements** de l'écran principal (le bouton en bas à gauche) : la ligne **« Estimation insuline repas »**, avec une icône de couvert. Elle n'apparaît que si Hérin est l'algorithme actif. Elle ouvre une petite fenêtre :
 1. **« Estimation de l'insuline repas »** calcule la dose et la met dans un champ.
 2. Le champ est modifiable (boutons − et +, ou en tapant).
-3. **« Injecter »** (avec confirmation) envoie un bolus normal, noté « Repas Hérin ». Les limites de bolus d'AAPS s'appliquent. Après l'envoi, il faut refaire une estimation pour injecter à nouveau.
+3. La case **« Ajouter les glucides »** est cochée par défaut : après un bolus réussi, les glucides sont enregistrés dans AAPS à l'heure de l'injection, = dose × ton rapport G/I du profil (champ en grammes modifiable). Ils comptent dans les COB et sont donc vus par l'algorithme. Décoche la case si l'insuline n'est pas pour un repas (la limite de glucides d'AAPS s'applique).
+4. **« Injecter »** (avec confirmation) envoie un bolus normal, noté « Repas Hérin ». Les limites de bolus d'AAPS s'appliquent. Après l'envoi, il faut refaire une estimation pour injecter à nouveau.
 Deux boutons changent le numéro du repas sans injecter : **« Repas suivant »** (par exemple si le bolus a été fait avec le calculateur de glucides) et **« Repas précédent »** (retire le dernier repas du jour, par erreur ou si tout n'a pas été injecté d'un coup). L'estimation se recalcule après chaque clic. Une ligne « Dose sans retirer l'IA » donne, pour comparaison, la dose du même calcul sans soustraire l'IA ; le champ de dose, lui, garde le calcul complet.
 La fenêtre affiche la glycémie et sa flèche, et prévient si la glycémie est sous le minimum pour livrer, ancienne, ou en baisse.
 

@@ -11,6 +11,7 @@ package app.aaps.core.interfaces.iob
  * @param alreadyInjected what was delivered since the start of the day, minus the profile basal of the hours elapsed
  * @param iob the total IOB now (boluses and basal), negative values kept
  * @param unitsWithoutIob the dose the same calculation gives without taking the IOB off (a point of comparison)
+ * @param carbRatio grams of carbs per unit of insulin (the profile I:C at this moment), to record carbs with the meal bolus
  * @param glucoseText the current glucose and its arrow, ready to show
  * @param warnings things to tell before injecting (low glucose, falling arrow, old value)
  * @param step the pump bolus step, for the +/- buttons
@@ -27,7 +28,8 @@ data class HerinMealEstimate(
     val glucoseText: String? = null,
     val warnings: List<String> = emptyList(),
     val step: Double = 0.1,
-    val unitsWithoutIob: Double = 0.0
+    val unitsWithoutIob: Double = 0.0,
+    val carbRatio: Double = 0.0
 )
 
 /** Implemented by the Hérin plugin: the "meal insulin estimate" shown in the Treatments screen. Experimental. */

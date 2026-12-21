@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,9 +52,20 @@ fun MealEstimateDialog(
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // Carbs recorded with the meal bolus: units x grams per unit of the profile, unless the person types another value.
+    var addCarbs by remember { mutableStateOf(true) }
+    var carbsText by remember { mutableStateOf("") }
+    var carbsEdited by remember { mutableStateOf(false) }
 
     fun parsed(): Double? = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
     fun format(v: Double): String = (round(v * 100.0) / 100.0).toString()
+
+    fun parsedCarbs(): Int? = carbsText.trim().toIntOrNull()?.takeIf { it > 0 }
+    fun refreshCarbs(ratio: Double) {
+        if (carbsEdited) return
+        val u = parsed()
+        carbsText = if (u != null && ratio > 0.0) round(u * ratio).toInt().toString() else ""
+    }
 
     fun compute() {
         busy = true
@@ -66,6 +78,8 @@ fun MealEstimateDialog(
             }
             estimate = e
             text = e.units?.let { format(it) } ?: ""
+            carbsEdited = false
+            refreshCarbs(e.carbRatio)
             busy = false
         }
     }
@@ -98,21 +112,36 @@ fun MealEstimateDialog(
                         }
                         e.warnings.forEach { Text("⚠ $it", color = MaterialTheme.colorScheme.error) }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(onClick = { text = format(max(0.0, (parsed() ?: 0.0) - e.step)) }) {
+                            IconButton(onClick = { text = format(max(0.0, (parsed() ?: 0.0) - e.step)); refreshCarbs(e.carbRatio) }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Moins")
                             }
                             OutlinedTextField(
                                 value = text,
-                                onValueChange = { text = it },
+                                onValueChange = { text = it; refreshCarbs(e.carbRatio) },
                                 label = { Text("Dose (U)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { text = format((parsed() ?: 0.0) + e.step) }) {
+                            IconButton(onClick = { text = format((parsed() ?: 0.0) + e.step); refreshCarbs(e.carbRatio) }) {
                                 Icon(Icons.Filled.Add, contentDescription = "Plus")
                             }
                         }
+                    }
+                }
+                if (estimate?.error == null && estimate != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = addCarbs, onCheckedChange = { addCarbs = it })
+                        Text("Ajouter les glucides", modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = carbsText,
+                            onValueChange = { carbsText = it; carbsEdited = true },
+                            enabled = addCarbs,
+                            label = { Text("g") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) }
@@ -132,11 +161,17 @@ fun MealEstimateDialog(
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Injecter ${units?.let { format(it) } ?: "?"} U ?") },
-            text = { Text("Bolus repas envoyé à la pompe. Les limites de bolus d'AAPS s'appliquent.") },
+            text = {
+                Text(
+                    "Bolus repas envoyé à la pompe. Les limites de bolus d'AAPS s'appliquent." +
+                        (if (addCarbs && parsedCarbs() != null) "\nGlucides enregistrés : ${parsedCarbs()} g." else "")
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
                     val u = parsed() ?: return@TextButton
+                    val carbs = if (addCarbs) parsedCarbs() else null
                     busy = true
                     message = "Envoi en cours…"
                     val recorded = advisor.mealRecord()
@@ -153,6 +188,15 @@ fun MealEstimateDialog(
                                 treatmentNote = advisor.mealNote,
                                 onSuccess = {
                                     message = "Bolus de ${format(u)} U envoyé"
+                                    // The carbs are written only once the insulin went through.
+                                    if (carbs != null) scope.launch {
+                                        executor.deliverCarbs(
+                                            carbs = carbs,
+                                            note = "Repas (Hérin)",
+                                            source = Sources.Treatments,
+                                            onError = { f -> message = "Bolus envoyé, mais glucides non enregistrés : ${f.comment}" }
+                                        )
+                                    }
                                     // The next estimate must be asked again: the dose is no longer the right one.
                                     estimate = null
                                     text = ""
