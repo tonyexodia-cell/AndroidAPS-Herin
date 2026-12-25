@@ -57,12 +57,33 @@ object HerinMeal {
         return total
     }
 
-    /** [meal] is the number of the meal (1 for the first of the day). [step] is the pump bolus step. */
-    fun dose(a2: Double, meals: Int, meal: Int, delivered: Double, basalElapsed: Double, iob: Double, step: Double): Double {
+    /**
+     * Share of the meal given at once, by insulin (the duration set in the Hérin settings): regular insulin (4 h) the whole share,
+     * NovoRapid / Humalog / Aspart / Lyumjev / Fiasp (2 h 45 and 3 h) two thirds, Apidra (2 h) one third.
+     * What is not given stays in the shortfall and is added at the next meal.
+     */
+    fun factor(horizonMinutes: Int): Double = when {
+        horizonMinutes >= 240 -> 1.0
+        horizonMinutes <= 120 -> 1.0 / 3.0
+        else                  -> 2.0 / 3.0
+    }
+
+    fun insulinLabel(horizonMinutes: Int): String = when {
+        horizonMinutes >= 240 -> "Umuline / Actrapid"
+        horizonMinutes <= 120 -> "Apidra"
+        horizonMinutes <= 165 -> "Lyumjev / Fiasp"
+        else                  -> "NovoRapid / Humalog / Aspart"
+    }
+
+    /**
+     * Dose = shortfall of the earlier meals ((meal - 1) x C2 - what was given) + [factor] x C2 - IOB, never above 1.5 x the whole share
+     * and the rest of the day's budget. [meal] is the number of the meal (1 for the first of the day). [step] is the pump bolus step.
+     */
+    fun dose(a2: Double, meals: Int, meal: Int, delivered: Double, basalElapsed: Double, iob: Double, step: Double, factor: Double = 1.0): Double {
         if (meals <= 0 || a2 <= 0.0) return 0.0
         val c2 = a2 / meals
         val d = delivered - basalElapsed
-        val target = min(meal * c2, a2)
+        val target = min((meal - 1) * c2 + factor * c2, a2)
         val raw = min(min(target - d - iob, MAX_FACTOR * c2), a2 - d)
         return HerinCalculator.roundNearest(max(0.0, raw), step)
     }

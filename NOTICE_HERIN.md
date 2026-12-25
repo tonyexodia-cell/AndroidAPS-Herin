@@ -247,9 +247,10 @@ La fenêtre affiche aussi, bien visible, l'**IA totale actuelle** (rappelée dan
 - **D (déjà injecté)** = tout ce qui a été délivré depuis le début de journée (bolus, SMB, Hérin, et basale réellement délivrée, temp basales comprises) − la basale du profil des heures **écoulées** (ex. 8 h × 0,70 = 5,6 U à 14 h). Peut être négatif.
 - **IA** = insuline active totale (bolus + basale). Une IA négative n'est pas coupée : elle augmente la dose, et l'excès est retiré la fois suivante par D.
 - **n** = numéro du repas = 1 + le nombre d'injections faites avec ce bouton depuis le début de journée (Hérin les note dans son propre registre).
-- **Dose** = min( min(n × C2 ; A2) − D − IA ; 1,5 × C2 ; A2 − D ), jamais négative, arrondie au pas de la pompe.
+- **Type d'insuline** (la durée choisie dans les réglages de Hérin) : Umuline / Actrapid, la part du repas entière ; NovoRapid / Humalog / Aspart / Lyumjev / Fiasp, **2/3 de la part** ; Apidra, **1/3 de la part**. Ce qui n'est pas injecté tout de suite reste dans le reliquat et s'ajoute au repas suivant.
+- **Dose** = reliquat + part × coefficient − IA, soit min( min((n − 1) × C2 + coefficient × C2 ; A2) − D − IA ; 1,5 × C2 ; A2 − D ), jamais négative, arrondie au pas de la pompe. Le plafond 1,5 × C2 reste celui de la part entière. Le reliquat est ce qui manque des repas précédents ((n − 1) × C2 − D) ; D compte tout ce qui a été injecté, SMB et Hérin compris.
 
-Exemple : A2 = 18 U, 3 repas, C2 = 6 U. Repas 1 avec IA = 1 → 5 U. Repas 2 : 12 − (déjà injecté) − IA. Quand A2 est épuisé : 0. Un 4e clic avec 3 repas donne le reste de A2, ou 0.
+Exemple avec Humalog : C2 = 9 U, repas 1 sans IA : 6 U ; repas 2, si rien n'a été injecté de plus : 3 U de reliquat + 6 U = 9 U. Exemple avec Actrapid : A2 = 18 U, 3 repas, C2 = 6 U. Repas 1 avec IA = 1 → 5 U. Repas 2 : 12 − (déjà injecté) − IA. Quand A2 est épuisé : 0. Un 4e clic avec 3 repas donne le reste de A2, ou 0.
 
 ### Début de journée
 À l'heure choisie (6 h par défaut) le compteur de repas repart à 1 et « déjà injecté » est compté depuis cette heure. La règle 0 h à 24 h ne sert que pour le DTQ.
@@ -259,14 +260,16 @@ Exemple : A2 = 18 U, 3 repas, C2 = 6 U. Repas 1 avec IA = 1 → 5 U. Repas 2 : 1
 |---|---|---|---|
 | **Estimation insuline repas : nombre de repas par jour** | Liste 2 à 6 | 3 | Partage A2 en C2 |
 | **Estimation insuline repas : heure de début de journée** | Liste 0 h à 12 h | 6 h | Remise à zéro du compteur de repas |
-| **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par part d'un repas − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
+| **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par (part d'un repas × facteur de l'insuline) − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
 
 ## 3 quater. IA max SMB dynamique (expérimental)
 
 Un réglage Hérin, **« IA max SMB dynamique »**, désactivé par défaut. Activé, il **remplace** l'« IA max » du SMB par une valeur qui suit ce que Hérin a déjà donné et va donner. Il ne s'ajoute pas à l'IA max normale : un seul plafond joue.
 
 ### Le calcul
-**Plafond = part d'un repas − IA-H prévue à l'heure C**, jamais négatif, et toujours dans la limite dure d'AAPS. Il n'y a **pas de plancher**.
+**Plafond = part d'un repas × facteur de l'insuline − IA-H prévue à l'heure C**, jamais négatif, et toujours dans la limite dure d'AAPS. Il n'y a **pas de plancher**.
+
+Le facteur suit l'insuline choisie dans le réglage « Horizon », comme l'estimation repas : **Umuline / Actrapid : 1** (part complète) ; **NovoRapid, Humalog, Aspart, Lyumjev, Fiasp : 2/3** (part moins 1/3) ; **Apidra : 1/3** (part moins 2/3). Le reste du repas se donne plus tard avec l'estimation repas.
 - **Part d'un repas** : la même valeur que « part du repas » dans l'estimation de l'insuline repas (voir § 3 ter). Elle ne change pas dans la journée (seulement à minuit, quand le DTQ se recalcule, ou si le profil ou le nombre de repas change).
 - **IA-H prévue à C** : ce qu'il restera à l'heure C de l'insuline de Hérin (IA-H actuelle, avec sa décroissance) **plus** ce que Hérin livrera encore d'ici C. Hérin ne dépend pas de la glycémie du moment mais de l'historique (D), donc on peut le rejouer cycle après cycle : à chaque cycle, il livre si la glycémie habituelle de ce moment (médiane des jours passés) est au moins égale à la glycémie minimale pour livrer, et ne livre pas sinon, avec la même formule (H = G − IA-H). Chaque dose simulée décroît ensuite comme une vraie. La glycémie future réelle n'est pas connue : c'est une prévision.
 - **Pas de plancher** : l'IA de basale d'AAPS est nette (seule la différence avec la basale du profil compte), donc ta basale programmée n'ajoute rien. Quand le plafond est à 0, la basale du profil continue et **Hérin livre normalement** (il ne lit pas ce plafond) ; seuls le SMB et les basales au-dessus du profil (dont la basale dynamique) sont bloqués tant que l'IA est au-dessus du plafond.

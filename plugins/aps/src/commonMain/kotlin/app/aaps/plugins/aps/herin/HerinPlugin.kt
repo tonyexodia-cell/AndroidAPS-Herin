@@ -746,8 +746,9 @@ class HerinPlugin(
             minBgMgdl = minBg,
             step = step
         )
-        val value = HerinIobForecast.maxIob(share, iobAtC)
-        aapsLogger.debug(LTag.APS, "Herin IA max dynamique: part du repas=$share IA-H prévue à C=$iobAtC -> $value (la limite dure d'AAPS est appliquée ensuite, pas de plancher)")
+        val factor = HerinMeal.factor(horizonMin)
+        val value = HerinIobForecast.maxIob(share * factor, iobAtC)
+        aapsLogger.debug(LTag.APS, "Herin IA max dynamique: part du repas=$share x facteur insuline=$factor IA-H prévue à C=$iobAtC -> $value (la limite dure d'AAPS est appliquée ensuite, pas de plancher)")
         return value
     }
 
@@ -829,8 +830,10 @@ class HerinPlugin(
         val meal = done + 1
         val pump = activePlugin.activePump
         val step = pump.bolusStepSize(max(c2, 1.0))
-        val units = HerinMeal.dose(a2, meals, meal, delivered, basalElapsed, iob, step)
-        val unitsWithoutIob = HerinMeal.dose(a2, meals, meal, delivered, basalElapsed, 0.0, step)
+        val horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        val factor = HerinMeal.factor(horizonMinutes)
+        val units = HerinMeal.dose(a2, meals, meal, delivered, basalElapsed, iob, step, factor)
+        val unitsWithoutIob = HerinMeal.dose(a2, meals, meal, delivered, basalElapsed, 0.0, step, factor)
         aapsLogger.debug(LTag.APS, "Herin repas: DTQ=$dtq A2=$a2 C2=$c2 repas=$meal injecté=$delivered basale écoulée=$basalElapsed D=${delivered - basalElapsed} IA=$iob dose=$units")
 
         val last = persistenceLayer.getLastGlucoseValue()
@@ -845,7 +848,7 @@ class HerinPlugin(
                 add("La glycémie baisse (${arrow.symbol})")
         }
         val glucoseText = last?.let { "${it.value.toInt()} mg/dL ${arrow?.symbol ?: ""}".trim() }
-        return HerinMealEstimate(units, null, dtq, a2, c2, meal, delivered - basalElapsed, iob, glucoseText, warnings, step, unitsWithoutIob, profile.getIc(now))
+        return HerinMealEstimate(units, null, dtq, a2, c2, meal, delivered - basalElapsed, iob, glucoseText, warnings, step, unitsWithoutIob, profile.getIc(now), factor, HerinMeal.insulinLabel(horizonMinutes))
     }
 
     private companion object {

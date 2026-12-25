@@ -78,4 +78,32 @@ class HerinMealTest {
     @Test fun noA2NoDose() {
         assertEquals(0.0, HerinMeal.dose(0.0, 3, 1, 0.0, 0.0, 0.0, 0.5), 1e-9)
     }
+
+    @Test fun factorByInsulin() {
+        assertEquals(1.0, HerinMeal.factor(240), 1e-9)
+        assertEquals(2.0 / 3.0, HerinMeal.factor(180), 1e-9)
+        assertEquals(2.0 / 3.0, HerinMeal.factor(165), 1e-9)
+        assertEquals(1.0 / 3.0, HerinMeal.factor(120), 1e-9)
+    }
+
+    @Test fun twoThirdsOfTheShareAtTheFirstMeal() {
+        // C2 = 9, Humalog, IOB 1 : 6 - 1 = 5
+        assertEquals(5.0, HerinMeal.dose(27.0, 3, 1, 0.0, 0.0, 1.0, 0.5, 2.0 / 3.0), 1e-9)
+    }
+
+    @Test fun shortfallIsAddedAtTheNextMeal() {
+        // 6 given at meal 1, nothing else: meal 2 = 3 (shortfall) + 6 = 9
+        assertEquals(9.0, HerinMeal.dose(27.0, 3, 2, 6.0, 0.0, 0.0, 0.5, 2.0 / 3.0), 1e-9)
+        // SMB or Hérin gave 1 more in between: 2 + 6 = 8
+        assertEquals(8.0, HerinMeal.dose(27.0, 3, 2, 7.0, 0.0, 0.0, 0.5, 2.0 / 3.0), 1e-9)
+    }
+
+    @Test fun apidraGivesOneThird() {
+        assertEquals(2.0, HerinMeal.dose(27.0, 3, 1, 0.0, 0.0, 1.0, 0.5, 1.0 / 3.0), 1e-9)
+    }
+
+    @Test fun capStaysOnTheWholeShare() {
+        // big shortfall (nothing given by meal 3): 18 + 6 = 24 but cap 1.5 x 9 = 13.5
+        assertEquals(13.5, HerinMeal.dose(27.0, 3, 3, 0.0, 0.0, 0.0, 0.5, 2.0 / 3.0), 1e-9)
+    }
 }

@@ -102,6 +102,7 @@ fun MealEstimateDialog(
                         e.glucoseText?.let { Text("Glycémie : $it") }
                         Text(
                             "Repas n°${e.mealNumber} · part du repas ${format(e.c2)} U · insuline des repas du jour ${format(e.a2)} U\n" +
+                                "${e.insulinLabel} : ${if (e.factor < 1.0) "${format(e.c2 * e.factor)} U (${if (e.factor > 0.5) "2/3" else "1/3"} de la part)" else "part entière"}\n" +
                                 "Déjà injecté (hors basale) ${format(e.alreadyInjected)} U",
                             style = MaterialTheme.typography.bodySmall
                         )
