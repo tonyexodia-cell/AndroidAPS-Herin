@@ -102,9 +102,10 @@ fun MealEstimateDialog(
                         e.glucoseText?.let { Text("Glycémie : $it") }
                         Text(
                             "Repas n°${e.mealNumber} · part du repas ${format(e.c2)} U · insuline des repas du jour ${format(e.a2)} U\n" +
-                                "Déjà injecté (hors basale) ${format(e.alreadyInjected)} U · IA ${format(e.iob)} U",
+                                "Déjà injecté (hors basale) ${format(e.alreadyInjected)} U",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        Text("IA totale actuelle : ${format(e.iob)} U", style = MaterialTheme.typography.titleSmall)
                         Text("Dose sans retirer l'IA : ${format(e.unitsWithoutIob)} U", style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(enabled = !busy, onClick = { advisor.mealRemoveLast(); compute() }) { Text("Repas précédent") }
@@ -164,6 +165,7 @@ fun MealEstimateDialog(
             text = {
                 Text(
                     "Bolus repas envoyé à la pompe. Les limites de bolus d'AAPS s'appliquent." +
+                        (estimate?.let { "\nIA totale actuelle : ${format(it.iob)} U." } ?: "") +
                         (if (addCarbs && parsedCarbs() != null) "\nGlucides enregistrés : ${parsedCarbs()} g." else "")
                 )
             },
