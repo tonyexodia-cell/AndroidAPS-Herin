@@ -51,6 +51,7 @@ import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
+import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef.Companion.withArgs
@@ -147,6 +148,20 @@ open class OpenAPSSMBPlugin(
      */
     @kotlin.concurrent.Volatile
     var maxIobProvider: (suspend () -> Double?)? = null
+
+    /** Hérin safety (sum of insulin): when it answers true, no SMB is given (the basal goes on). */
+    @kotlin.concurrent.Volatile
+    var smbBlockProvider: (suspend () -> Boolean)? = null
+
+    /** Period in hours of the insulin sum safety: child 4, teenager 5, others 6 (the age of the patient setting). */
+    fun patientWindowHours(): Int {
+        val age = preferences.get(StringKey.SafetyAge)
+        val values = hardLimits.ageEntryValues()
+        return app.aaps.plugins.aps.herin.HerinInsulinSum.hours(
+            isChild = age == values[HardLimits.AgeType.CHILD.ordinal],
+            isTeenage = age == values[HardLimits.AgeType.TEENAGE.ordinal]
+        )
+    }
 
 
     @kotlin.concurrent.Volatile
@@ -452,7 +467,7 @@ open class OpenAPSSMBPlugin(
             insulinDivisor = dynIsfResult.insulinDivisor,
             TDD = dynIsfResult.tdd ?: 0.0
         )
-        val microBolusAllowed = constraintsChecker.isSMBModeEnabled(ConstraintObject(tempBasalFallback.not(), aapsLogger)).also { inputConstraints.copyReasons(it) }.value()
+        val microBolusAllowed = constraintsChecker.isSMBModeEnabled(ConstraintObject(tempBasalFallback.not(), aapsLogger)).also { inputConstraints.copyReasons(it) }.value() && smbBlockProvider?.invoke() != true
         val flatBGsDetected = bgQualityCheck.state == BgQualityCheck.State.FLAT
         val effectiveDynIsfMode = dynIsfMode && dynIsfResult.tddPartsCalculated()
 

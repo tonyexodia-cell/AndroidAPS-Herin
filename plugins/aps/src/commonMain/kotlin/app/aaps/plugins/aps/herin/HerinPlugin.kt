@@ -156,6 +156,7 @@ class HerinPlugin(
         smb.basalFactorProvider = { basalFactor() }
         smb.basalCeilingProvider = { HerinBasalCeiling.value(preferences.get(HerinStringKey.BasalMax)) }
         smb.maxIobProvider = { dynamicMaxIob() }
+        smb.smbBlockProvider = { insulinSumBlocked() }
     }
 
     /** The factor of the dynamic basal for this run of the SMB (1.0 when it does not apply). */
@@ -200,7 +201,7 @@ class HerinPlugin(
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
             HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps,
-            HerinStringKey.MealCount, HerinStringKey.MealDayStart, HerinBooleanKey.MaxIobDynamic,
+            HerinStringKey.MealCount, HerinStringKey.MealDayStart, HerinBooleanKey.MaxIobDynamic, HerinBooleanKey.InsulinSumSafety,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
@@ -400,6 +401,12 @@ class HerinPlugin(
         if (now < cycleStart) {
             cycleStart = now
             clearPending()
+            return
+        }
+        // Safety: the insulin outside the basal of the period has reached one meal: no Hérin dose, even a waiting one.
+        if (insulinSumBlocked()) {
+            clearPending()
+            skip("Sécurité somme d'insuline : la part d'un repas est atteinte sur la période, aucune dose Hérin")
             return
         }
         // A delivery is waiting for a free pump: retry it when its minute is up. The cycle count is not touched.
@@ -752,6 +759,40 @@ class HerinPlugin(
         return value
     }
 
+    @kotlin.concurrent.Volatile
+    private var sumCache: Pair<Long, Boolean>? = null
+    @kotlin.concurrent.Volatile
+    private var shareCache: Pair<Long, Double?>? = null
+
+    /**
+     * Safety "sum of insulin" (off by default): true when the boluses (manual, meal, SMB, Hérin; not the basal) of the
+     * period of the patient age add up to the full share of one meal. Then neither the SMB nor Hérin may give insulin.
+     */
+    private suspend fun insulinSumBlocked(): Boolean {
+        if (!isEnabled() || !preferences.get(HerinBooleanKey.InsulinSumSafety)) return false
+        val now = dateUtil.now()
+        sumCache?.let { if (now - it.first in 0 until SUM_CACHE_MS) return it.second }
+        val blocked = try {
+            val share = shareCache?.takeIf { now - it.first in 0 until SHARE_CACHE_MS }?.second
+                ?: profileFunction.getProfile()?.let { mealShare(it) }.also { shareCache = now to it }
+            val hours = smb.patientWindowHours()
+            val boluses = persistenceLayer.getBolusesFromTime(now - hours * 3_600_000L, true)
+                .filter { it.isValid && it.type != BS.Type.PRIMING }
+                .map { it.timestamp to it.amount }
+            val total = HerinInsulinSum.total(boluses, now, hours)
+            val result = HerinInsulinSum.blocked(total, share)
+            aapsLogger.debug(LTag.APS, "Herin somme d'insuline: $total U sur $hours h, part d'un repas=$share -> ${if (result) "bloqué" else "libre"}")
+            result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "Herin somme d'insuline: erreur, sécurité ignorée", e)
+            false
+        }
+        sumCache = now to blocked
+        return blocked
+    }
+
     /** The share of one meal (C2): (daily dose used - profile basal over 24 h) / meals per day. Null without any whole day of data. */
     private suspend fun mealShare(profile: Profile): Double? {
         val days = tddCalculator.calculate(7, true)
@@ -856,7 +897,9 @@ class HerinPlugin(
         const val TICK_MS = 15_000L
 
         /** The dynamic IOB max is kept this long: the SMB asks for it several times per run. */
-        const val MAX_IOB_CACHE_MS = 4 * 60_000L
+        private const val MAX_IOB_CACHE_MS = 4 * 60_000L
+        private const val SUM_CACHE_MS = 60_000L
+        private const val SHARE_CACHE_MS = 10 * 60_000L
         const val RETRY_DELAY_MS = 60_000L
         const val MAX_RETRIES = 3
         const val PROPOSAL_VALID_MIN = 10

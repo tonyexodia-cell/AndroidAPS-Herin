@@ -261,6 +261,7 @@ Exemple avec Humalog : C2 = 9 U, repas 1 sans IA : 6 U ; repas 2, si rien n'a é
 | **Estimation insuline repas : nombre de repas par jour** | Liste 2 à 6 | 3 | Partage A2 en C2 |
 | **Estimation insuline repas : heure de début de journée** | Liste 0 h à 12 h | 6 h | Remise à zéro du compteur de repas |
 | **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par (part d'un repas × facteur de l'insuline) − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
+| **Sécurité somme d'insuline (expérimental)** | Interrupteur | Désactivé | Si l'insuline hors basale de la période (4, 5 ou 6 h selon l'âge du patient) atteint la part d'un repas complète : plus de SMB ni de bolus Hérin. Voir le § 3 quinquies. |
 
 ## 3 quater. IA max SMB dynamique (expérimental)
 
@@ -280,6 +281,18 @@ Le facteur suit l'insuline choisie dans le réglage « Horizon », comme l'estim
 
 ### Mode simple : la fonction n'agit pas
 En **mode simple d'AAPS**, c'est l'IA max normale (calculée par AAPS) qui s'applique et l'IA max dynamique n'est pas utilisée. Pour l'utiliser, il faut **sortir du mode simple** : Réglages (menu, roue dentée) → Général / Préférences → désactiver **« Mode simple »** (selon la version, l'option est dans les préférences générales d'AAPS). Une fois le mode simple coupé, active **« IA max SMB dynamique »** dans les réglages de Hérin. Hors mode simple, le plafond de l'IA max de la fiche SMB est ignoré tant que le réglage dynamique est actif, et reprend dès que tu le désactives.
+
+## 3 quinquies. Sécurité somme d'insuline (expérimental)
+
+Un réglage Hérin, **« Sécurité somme d'insuline »**, désactivé par défaut. Il limite la quantité d'insuline **hors basale** donnée sur une période.
+
+- **Période** : celle du réglage AAPS **Sécurité → Âge du patient** : enfant 4 h, adolescent 5 h, adulte, adulte résistant à l'insuline et femme enceinte 6 h.
+- **Ce qui compte** : tous les boluses de la période : manuels, repas (estimation repas comprise), SMB et Hérin. La basale du profil et les temp basales ne comptent pas. Les bolus étendus ne sont pas comptés. Les amorçages de la pompe non plus.
+- **Plafond** : la part d'un repas **complète** (C2), quelle que soit l'insuline. Il n'y a pas de retrait de 1/3 ou 2/3 ici : ce retrait ne sert qu'à la dose de l'estimation repas, qui laisse ainsi de la marge au SMB et à Hérin avec un analogue.
+- **Tout ou rien** : quand la somme atteint C2, **aucun SMB et aucun bolus Hérin** n'est donné. Sous C2, ils passent normalement et aucune dose n'est raccourcie, donc la dernière peut dépasser un peu C2. La basale continue. Dès que les plus anciens boluses sortent de la période, la somme redescend et tout redémarre.
+- **Tes bolus manuels ne sont jamais bloqués.** Si la somme ne suffit pas, c'est à toi d'envoyer un bolus : la machine ne le décide pas seule.
+- Fonctionne **aussi en mode simple**, car il ne touche pas à l'IA max d'AAPS. Il s'ajoute à l'IA max SMB dynamique : le plus strict gagne.
+- Si la part d'un repas ne peut pas être calculée (pas assez d'historique), la sécurité ne bloque rien.
 
 ## 4. Les réglages, un par un
 
