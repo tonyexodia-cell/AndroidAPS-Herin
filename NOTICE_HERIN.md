@@ -259,6 +259,24 @@ Exemple : A2 = 18 U, 3 repas, C2 = 6 U. Repas 1 avec IA = 1 → 5 U. Repas 2 : 1
 |---|---|---|---|
 | **Estimation insuline repas : nombre de repas par jour** | Liste 2 à 6 | 3 | Partage A2 en C2 |
 | **Estimation insuline repas : heure de début de journée** | Liste 0 h à 12 h | 6 h | Remise à zéro du compteur de repas |
+| **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par part d'un repas − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
+
+## 3 quater. IA max SMB dynamique (expérimental)
+
+Un réglage Hérin, **« IA max SMB dynamique »**, désactivé par défaut. Activé, il **remplace** l'« IA max » du SMB par une valeur qui suit ce que Hérin a déjà donné et va donner. Il ne s'ajoute pas à l'IA max normale : un seul plafond joue.
+
+### Le calcul
+**Plafond = part d'un repas − IA-H prévue à l'heure C**, jamais négatif, et toujours dans la limite dure d'AAPS. Il n'y a **pas de plancher**.
+- **Part d'un repas** : la même valeur que « part du repas » dans l'estimation de l'insuline repas (voir § 3 ter). Elle ne change pas dans la journée (seulement à minuit, quand le DTQ se recalcule, ou si le profil ou le nombre de repas change).
+- **IA-H prévue à C** : ce qu'il restera à l'heure C de l'insuline de Hérin (IA-H actuelle, avec sa décroissance) **plus** ce que Hérin livrera encore d'ici C. Hérin ne dépend pas de la glycémie du moment mais de l'historique (D), donc on peut le rejouer cycle après cycle : à chaque cycle, il livre si la glycémie habituelle de ce moment (médiane des jours passés) est au moins égale à la glycémie minimale pour livrer, et ne livre pas sinon, avec la même formule (H = G − IA-H). Chaque dose simulée décroît ensuite comme une vraie. La glycémie future réelle n'est pas connue : c'est une prévision.
+- **Pas de plancher** : l'IA de basale d'AAPS est nette (seule la différence avec la basale du profil compte), donc ta basale programmée n'ajoute rien. Quand le plafond est à 0, la basale du profil continue et **Hérin livre normalement** (il ne lit pas ce plafond) ; seuls le SMB et les basales au-dessus du profil (dont la basale dynamique) sont bloqués tant que l'IA est au-dessus du plafond.
+- **Ce n'est pas une limite d'IA totale** : les bolus manuels, ceux de l'estimation repas et ceux de Hérin ne sont pas bloqués par ce plafond.
+- Les autres réglages du SMB (multiplicateur, basale max…) continuent de s'appliquer et modèrent le SMB à l'intérieur du plafond.
+- Sans donnée (pas de jour complet, pas de glycémie, pas de profil) : l'IA max normale s'applique.
+- Le calcul est gardé 4 minutes. Le journal contient une ligne « Herin IA max dynamique: part du repas=… IA-H prévue à C=… ».
+
+### Mode simple : la fonction n'agit pas
+En **mode simple d'AAPS**, c'est l'IA max normale (calculée par AAPS) qui s'applique et l'IA max dynamique n'est pas utilisée. Pour l'utiliser, il faut **sortir du mode simple** : Réglages (menu, roue dentée) → Général / Préférences → désactiver **« Mode simple »** (selon la version, l'option est dans les préférences générales d'AAPS). Une fois le mode simple coupé, active **« IA max SMB dynamique »** dans les réglages de Hérin. Hors mode simple, le plafond de l'IA max de la fiche SMB est ignoré tant que le réglage dynamique est actif, et reprend dès que tu le désactives.
 
 ## 4. Les réglages, un par un
 

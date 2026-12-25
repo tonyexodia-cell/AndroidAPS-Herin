@@ -155,6 +155,7 @@ class HerinPlugin(
         smb.delegateOwner = this
         smb.basalFactorProvider = { basalFactor() }
         smb.basalCeilingProvider = { HerinBasalCeiling.value(preferences.get(HerinStringKey.BasalMax)) }
+        smb.maxIobProvider = { dynamicMaxIob() }
     }
 
     /** The factor of the dynamic basal for this run of the SMB (1.0 when it does not apply). */
@@ -199,7 +200,7 @@ class HerinPlugin(
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
             HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps,
-            HerinStringKey.MealCount, HerinStringKey.MealDayStart,
+            HerinStringKey.MealCount, HerinStringKey.MealDayStart, HerinBooleanKey.MaxIobDynamic,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
@@ -684,6 +685,85 @@ class HerinPlugin(
     }
 
 
+    // ---- Dynamic IOB max of the SMB (experimental) ----
+
+    private val maxIobMutex = Mutex()
+
+    @kotlin.concurrent.Volatile
+    private var maxIobCache: Pair<Long, Double?>? = null
+
+    /**
+     * IOB max for the SMB: the share of one meal minus Hérin's own IOB forecast at C (see [HerinIobForecast]).
+     * Null when the setting is off, Hérin is not selected, or the data is missing (the normal IOB max then applies).
+     * Kept for a few minutes: the SMB asks for it several times per run and the forecast reads 30 days of glucose.
+     */
+    private suspend fun dynamicMaxIob(): Double? {
+        if (!isEnabled() || !preferences.get(HerinBooleanKey.MaxIobDynamic)) return null
+        val now = dateUtil.now()
+        maxIobCache?.let { if (now - it.first in 0 until MAX_IOB_CACHE_MS) return it.second }
+        return maxIobMutex.withLock {
+            maxIobCache?.let { if (now - it.first in 0 until MAX_IOB_CACHE_MS) return@withLock it.second }
+            val value = try {
+                computeDynamicMaxIob(now)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aapsLogger.error(LTag.APS, "Herin IA max dynamique failed", e)
+                null
+            }
+            maxIobCache = now to value
+            value
+        }
+    }
+
+    private suspend fun computeDynamicMaxIob(now: Long): Double? {
+        val profile = profileFunction.getProfile() ?: return null
+        val last = persistenceLayer.getLastGlucoseValue() ?: return null
+        val share = mealShare(profile) ?: return null
+        val mode = HerinMode.fromId(preferences.get(HerinStringKey.DMode))
+        val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        val history = persistenceLayer
+            .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
+            .map { HerinGlucose(it.timestamp, it.value) }
+        val level = dLevelAt(now, profile, history, mode, horizonMin)
+        val target = persistenceLayer.getTemporaryTargetActiveAt(now)?.target() ?: profile.getTargetMgdl()
+        val isf = profile.getIsfMgdl("Herin")
+        val minBg = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg))
+        val step = activePlugin.activePump.bolusStepSize(1.0)
+        // Hérin's boluses already delivered, with the insulin curve of their profile; a simulated dose uses the one of now.
+        val existing = herinBoluses(persistenceLayer.getBolusesFromTime(now - (profile.iCfg.dia * 3_600_000.0).toLong(), true))
+        val unit = BS(timestamp = now, amount = 1.0, type = BS.Type.SMB, iCfg = profile.iCfg)
+        val iobAtC = HerinIobForecast.iobAtC(
+            now = now,
+            horizonMinutes = horizonMin,
+            existingIob = { t -> existing.sumOf { it.iobCalc(t).iobContrib } },
+            doseFraction = { age -> unit.iobCalc(now + age).iobContrib },
+            dAt = { t -> HerinCalculator.computeD(t, history, mode, horizonMinutes = horizonMin, level = level) },
+            // The glucose Hérin will see later is not known: the usual one at that time (median of the past days) stands in for it.
+            glucoseAt = { t -> if (t <= now) last.value else HerinCalculator.computeD(t, history, mode, horizonMinutes = 0, level = HerinDLevel.DEFAULT) },
+            targetMgdl = target,
+            isfMgdl = isf,
+            minBgMgdl = minBg,
+            step = step
+        )
+        val value = HerinIobForecast.maxIob(share, iobAtC)
+        aapsLogger.debug(LTag.APS, "Herin IA max dynamique: part du repas=$share IA-H prévue à C=$iobAtC -> $value (la limite dure d'AAPS est appliquée ensuite, pas de plancher)")
+        return value
+    }
+
+    /** The share of one meal (C2): (daily dose used - profile basal over 24 h) / meals per day. Null without any whole day of data. */
+    private suspend fun mealShare(profile: Profile): Double? {
+        val days = tddCalculator.calculate(7, true)
+        val totals = buildList {
+            if (days != null) for (i in 0 until days.size()) {
+                val t = days.valueAt(i)
+                add(if (t.totalAmount > 0.0) t.totalAmount else t.basalAmount + t.bolusAmount)
+            }
+        }
+        val dtq = HerinMeal.dtq(totals) ?: return null
+        return HerinMeal.a2(dtq, profile.baseBasalSum()) / HerinMeal.meals(preferences.get(HerinStringKey.MealCount))
+    }
+
     // ---- Meal insulin estimate (experimental) ----
 
     override fun mealAdvisorAvailable(): Boolean = isEnabled()
@@ -771,6 +851,9 @@ class HerinPlugin(
     private companion object {
 
         const val TICK_MS = 15_000L
+
+        /** The dynamic IOB max is kept this long: the SMB asks for it several times per run. */
+        const val MAX_IOB_CACHE_MS = 4 * 60_000L
         const val RETRY_DELAY_MS = 60_000L
         const val MAX_RETRIES = 3
         const val PROPOSAL_VALID_MIN = 10

@@ -141,6 +141,14 @@ open class OpenAPSSMBPlugin(
     @kotlin.concurrent.Volatile
     var basalCeilingProvider: (() -> Double)? = null
 
+    /**
+     * Hérin dynamic IOB max: the value (or null when it does not apply) that replaces the IOB max of the settings.
+     * Never used in AAPS simple mode, where the normal IOB max applies.
+     */
+    @kotlin.concurrent.Volatile
+    var maxIobProvider: (suspend () -> Double?)? = null
+
+
     @kotlin.concurrent.Volatile
     private var basalFactor: Double = 1.0
 
@@ -523,8 +531,15 @@ open class OpenAPSSMBPlugin(
 
     override suspend fun applyMaxIOBConstraints(maxIob: Constraint<Double>): Constraint<Double> {
         if (isRunning()) {
-            val maxIobPref = preferences.get(DoubleKey.ApsSmbMaxIob)
-            maxIob.setIfSmaller(maxIobPref, rh.gs(ApsStrings.limiting_iob, maxIobPref, rh.gs(ApsStrings.maxvalueinpreferences)), this)
+            // Hérin dynamic IOB max (setting on, not in simple mode): it takes the place of the IOB max of the settings, with no
+            // floor (the basal of the profile adds nothing to the IOB). Everything else (multiplier, max basal...) still applies.
+            val dynamic = if (preferences.simpleMode) null else maxIobProvider?.invoke()
+            if (dynamic != null) {
+                maxIob.setIfSmaller(dynamic, rh.gs(ApsStrings.limiting_iob, dynamic, "IA max dynamique Hérin"), this)
+            } else {
+                val maxIobPref = preferences.get(DoubleKey.ApsSmbMaxIob)
+                maxIob.setIfSmaller(maxIobPref, rh.gs(ApsStrings.limiting_iob, maxIobPref, rh.gs(ApsStrings.maxvalueinpreferences)), this)
+            }
             maxIob.setIfSmaller(hardLimits.maxIobSMB(), rh.gs(ApsStrings.limiting_iob, hardLimits.maxIobSMB(), rh.gs(ApsStrings.hardlimit)), this)
         }
         return maxIob
