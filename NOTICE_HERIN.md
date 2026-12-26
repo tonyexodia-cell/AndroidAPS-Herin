@@ -261,7 +261,7 @@ Exemple avec Humalog : C2 = 9 U, repas 1 sans IA : 6 U ; repas 2, si rien n'a é
 | **Estimation insuline repas : nombre de repas par jour** | Liste 2 à 6 | 3 | Partage A2 en C2 |
 | **Estimation insuline repas : heure de début de journée** | Liste 0 h à 12 h | 6 h | Remise à zéro du compteur de repas |
 | **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par (part d'un repas × facteur de l'insuline) − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
-| **Sécurité somme d'insuline (expérimental)** | Interrupteur | Désactivé | Si l'insuline hors basale de la période (4, 5 ou 6 h selon l'âge du patient) atteint la part d'un repas complète : plus de SMB ni de bolus Hérin. Voir le § 3 quinquies. |
+| **Sécurité somme d'insuline (expérimental)** | Interrupteur | Désactivé | Si l'insuline hors basale de la période (2, 3 ou 4 h selon l'âge du patient) atteint la part d'un repas complète : plus de SMB ni de bolus Hérin. Voir le § 3 quinquies. |
 
 ## 3 quater. IA max SMB dynamique (expérimental)
 
@@ -286,7 +286,7 @@ En **mode simple d'AAPS**, c'est l'IA max normale (calculée par AAPS) qui s'app
 
 Un réglage Hérin, **« Sécurité somme d'insuline »**, désactivé par défaut. Il limite la quantité d'insuline **hors basale** donnée sur une période.
 
-- **Période** : celle du réglage AAPS **Sécurité → Âge du patient** : enfant 4 h, adolescent 5 h, adulte, adulte résistant à l'insuline et femme enceinte 6 h.
+- **Période** : celle du réglage AAPS **Sécurité → Âge du patient** : enfant 2 h, adolescent 3 h, adulte, adulte résistant à l'insuline et femme enceinte 4 h.
 - **Ce qui compte** : tous les boluses de la période : manuels, repas (estimation repas comprise), SMB et Hérin. La basale du profil et les temp basales ne comptent pas. Les bolus étendus ne sont pas comptés. Les amorçages de la pompe non plus.
 - **Plafond** : la part d'un repas **complète** (C2), quelle que soit l'insuline. Il n'y a pas de retrait de 1/3 ou 2/3 ici : ce retrait ne sert qu'à la dose de l'estimation repas, qui laisse ainsi de la marge au SMB et à Hérin avec un analogue.
 - **Tout ou rien** : quand la somme atteint C2, **aucun SMB et aucun bolus Hérin** n'est donné. Sous C2, ils passent normalement et aucune dose n'est raccourcie, donc la dernière peut dépasser un peu C2. La basale continue. Dès que les plus anciens boluses sortent de la période, la somme redescend et tout redémarre.

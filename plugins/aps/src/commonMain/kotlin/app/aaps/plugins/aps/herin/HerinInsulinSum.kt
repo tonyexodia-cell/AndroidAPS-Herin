@@ -7,11 +7,11 @@ package app.aaps.plugins.aps.herin
  */
 object HerinInsulinSum {
 
-    const val CHILD_HOURS = 4
-    const val TEENAGE_HOURS = 5
-    const val ADULT_HOURS = 6
+    const val CHILD_HOURS = 2
+    const val TEENAGE_HOURS = 3
+    const val ADULT_HOURS = 4
 
-    /** The period in hours for the age of the patient setting of AAPS (child 4, teenager 5, others 6). */
+    /** The period in hours for the age of the patient setting of AAPS (child 2, teenager 3, others 4). */
     fun hours(isChild: Boolean, isTeenage: Boolean): Int = when {
         isChild    -> CHILD_HOURS
         isTeenage  -> TEENAGE_HOURS
