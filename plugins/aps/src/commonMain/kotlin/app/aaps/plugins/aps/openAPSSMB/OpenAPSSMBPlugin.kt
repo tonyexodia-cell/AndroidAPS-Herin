@@ -418,14 +418,20 @@ open class OpenAPSSMBPlugin(
         val iobArray = iobCobCalculator.calculateIobArrayForSMB(autosensResult, SMBDefaults.exercise_mode, SMBDefaults.half_basal_exercise_target, isTempTarget)
         val mealData = iobCobCalculator.getMealDataWithWaitingForCalculationFinish()
 
-        val factor = basalFactorProvider?.invoke()?.takeIf { it.isFinite() && it >= 1.0 } ?: 1.0
+        // Hérin safeties: no dynamic basal factor when the insulin sum safety holds back the SMB, or when the IOB is already above the IOB max
+        // (the algorithm then sets "the current basal" as temp, and that basal would be the multiplied one). The factor is not even asked for
+        // then, so the budget of the hour is not used.
+        val smbBlocked = smbBlockProvider?.invoke() == true
+        val maxIobAllowed = constraintsChecker.getMaxIOBAllowed().also { inputConstraints.copyReasons(it) }.value()
+        val overMaxIob = (iobArray.firstOrNull()?.iob ?: 0.0) > maxIobAllowed
+        val factor = if (smbBlocked || overMaxIob) 1.0 else basalFactorProvider?.invoke()?.takeIf { it.isFinite() && it >= 1.0 } ?: 1.0
         basalFactor = factor
         basalFactorTime = dateUtil.now()
 
         val oapsProfile = OapsProfile(
             dia = 0.0, // not used
             min_5m_carbimpact = 0.0, // not used
-            max_iob = constraintsChecker.getMaxIOBAllowed().also { inputConstraints.copyReasons(it) }.value(),
+            max_iob = maxIobAllowed,
             max_daily_basal = profile.getMaxDailyBasal() * factor,
             max_basal = constraintsChecker.getMaxBasalAllowed(profile).also { inputConstraints.copyReasons(it) }.value(),
             min_bg = minBg,
@@ -467,7 +473,7 @@ open class OpenAPSSMBPlugin(
             insulinDivisor = dynIsfResult.insulinDivisor,
             TDD = dynIsfResult.tdd ?: 0.0
         )
-        val microBolusAllowed = constraintsChecker.isSMBModeEnabled(ConstraintObject(tempBasalFallback.not(), aapsLogger)).also { inputConstraints.copyReasons(it) }.value() && smbBlockProvider?.invoke() != true
+        val microBolusAllowed = constraintsChecker.isSMBModeEnabled(ConstraintObject(tempBasalFallback.not(), aapsLogger)).also { inputConstraints.copyReasons(it) }.value() && !smbBlocked
         val flatBGsDetected = bgQualityCheck.state == BgQualityCheck.State.FLAT
         val effectiveDynIsfMode = dynIsfMode && dynIsfResult.tddPartsCalculated()
 
