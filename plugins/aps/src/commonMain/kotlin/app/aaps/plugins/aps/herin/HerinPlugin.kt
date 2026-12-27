@@ -66,6 +66,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 import kotlin.math.max
+import kotlinx.datetime.TimeZone
 import kotlin.time.Duration.Companion.milliseconds
 import dev.zacsweers.metro.IntKey as MetroIntKey
 
@@ -178,17 +179,18 @@ class HerinPlugin(
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
             horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         )
-        // Last condition, checked only when the others hold: D must be above the high target at C. Without D (not enough
-        // history) there is nothing to say it is above: no factor. The budget is not used when this condition fails.
+        // Last condition, checked only when the others hold: now must be within one hour of one of the x highest peaks of the usual day
+        // (x = meals per day). Without peaks (not enough history) there is no factor. The budget is not used when this condition fails.
         var k = kRaw
-        var dText = ""
+        var peakText = ""
         if (kRaw > 1.0) {
-            val dh = dAndHighTargetAtC(now)
-            dText = " D=${dh?.first} cible haute à C=${dh?.second}"
-            if (dh == null || !HerinBasalBoost.dAboveTarget(dh.first, dh.second)) k = 1.0
+            val startHour = HerinMeal.dayStartHour(preferences.get(HerinStringKey.MealDayStart))
+            val peaks = dayPeakSlots(now)
+            peakText = " pics=" + peaks.joinToString(",") { HerinPeaks.label(it, startHour) }
+            if (!HerinPeaks.isNearPeak(now, peaks, startHour, TimeZone.currentSystemDefault())) k = 1.0
         }
         val allowed = basalLimiter.allow(now, k > 1.0, k)
-        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$kRaw autorisé=$allowed (flèche=$arrow source=${if (computed != null) "AAPS" else "capteur"} glycémie=${last.value}$dText)")
+        aapsLogger.debug(LTag.APS, "Herin basale dynamique x$kRaw autorisé=$allowed (flèche=$arrow source=${if (computed != null) "AAPS" else "capteur"} glycémie=${last.value}$peakText)")
         return if (allowed) k else 1.0
     }
 
@@ -485,29 +487,26 @@ class HerinPlugin(
         else manualLevel
     }
 
+    @kotlin.concurrent.Volatile
+    private var peaksCache: Pair<String, List<Int>>? = null
+
     /**
-     * D (the one Hérin would use for a delivery now) and the high target in force at C, for the dynamic basal.
-     * The high target at C: a temporary target still running at C, else the target planned by the dynamic temp target
-     * module for C (hypo prevention on), else the high target of the profile at C.
-     * Null when the profile is missing.
+     * The slots (15 minutes from the day start hour) of the x highest peaks of the usual day, x = meals per day. The day runs from the
+     * day start hour to the next one. Same history and mode as D. Calculated once a day (again when a setting changes).
      */
-    private suspend fun dAndHighTargetAtC(now: Long): Pair<Double, Double>? {
-        val profile = profileFunction.getProfile() ?: return null
+    private suspend fun dayPeakSlots(now: Long): List<Int> {
+        val startHour = HerinMeal.dayStartHour(preferences.get(HerinStringKey.MealDayStart))
+        val count = HerinMeal.meals(preferences.get(HerinStringKey.MealCount))
         val mode = HerinMode.fromId(preferences.get(HerinStringKey.DMode))
-        val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+        val todayStart = mealDayStart(now)
+        val key = "$todayStart/$startHour/$count/${mode.id}"
+        peaksCache?.let { if (it.first == key) return it.second }
         val history = persistenceLayer
-            .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
+            .getBgReadingsDataFromTimeToTime(todayStart - T.days(HerinCalculator.historyDays(mode)).msecs(), todayStart, true)
             .map { HerinGlucose(it.timestamp, it.value) }
-        val level = dLevelAt(now, profile, history, mode, horizonMin)
-        val d = HerinCalculator.computeD(now, history, mode, horizonMinutes = horizonMin, level = level)
-        val c = now + T.mins(horizonMin.toLong()).msecs()
-        // Same order as the target used for the automatic level of D: a temp target still running at C, else the target the
-        // dynamic temp target module plans for C (never under the profile), else the high target of the profile at C.
-        val profileHigh = profile.getTargetHighMgdl(c)
-        val high = persistenceLayer.getTemporaryTargetActiveAt(c)?.highTarget
-            ?: dynamicTargetAtC(now, history, mode, horizonMin, profile.getTargetMgdl())?.let { maxOf(it, profileHigh) }
-            ?: profileHigh
-        return d to high
+        val peaks = HerinPeaks.dayPeaks(history, todayStart, startHour, mode, count, TimeZone.currentSystemDefault())
+        if (peaks.isNotEmpty()) peaksCache = key to peaks
+        return peaks
     }
 
     /**
