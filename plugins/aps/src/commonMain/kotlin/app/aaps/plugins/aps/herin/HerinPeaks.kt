@@ -14,7 +14,7 @@ import kotlin.time.Instant
  * The day runs from the day start hour to the next day start (24 h, in slots of 15 minutes). For each slot, the median of the
  * glucose of the past days (the same days as D: the last 30 days, the same weekday of the last 8 weeks, or both averaged) gives
  * a curve of the usual day. The curve is smoothed over one hour, then the x highest peaks are taken (x = meals per day), at least
- * 3 h apart. The dynamic basal may start only within one hour before or after one of these peaks.
+ * 2 h apart. The dynamic basal may start only within one hour before or after one of these peaks.
  */
 object HerinPeaks {
 
@@ -22,8 +22,8 @@ object HerinPeaks {
     const val SLOTS = 24 * 60 / SLOT_MIN
     /** The smoothing averages the slot with 2 slots on each side: one hour. */
     const val SMOOTH_SLOTS = 2
-    /** Two peaks are at least 3 h apart. */
-    const val MIN_GAP_SLOTS = 3 * 60 / SLOT_MIN
+    /** Two peaks are at least 2 h apart. */
+    const val MIN_GAP_SLOTS = 2 * 60 / SLOT_MIN
     /** The dynamic basal may start up to one hour from a peak. */
     const val WINDOW_MIN = 60
     /** Fewest readings in a slot for its median, and fewest valid slots in the smoothing window. */
@@ -101,8 +101,8 @@ object HerinPeaks {
     }
 
     /**
-     * The slots of the [count] highest peaks of the smoothed curve, at least 3 h apart. The peaks are the local maxima first;
-     * if there are fewer than [count], the highest remaining slots (3 h away from the ones taken) complete them, even when they are
+     * The slots of the [count] highest peaks of the smoothed curve, at least 2 h apart. The peaks are the local maxima first;
+     * if there are fewer than [count], the highest remaining slots (2 h away from the ones taken) complete them, even when they are
      * hardly higher than the rest. Fewer than [count] only when the curve is too short. Empty when the curve has no value.
      */
     fun peaks(smoothed: DoubleArray, count: Int): List<Int> {

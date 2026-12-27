@@ -46,10 +46,20 @@ class HerinPeaksTest {
         assertEquals(listOf(8, 28), peaks)
     }
 
-    @Test fun aFlatCurveStillGivesPeaksThreeHoursApart() {
+    @Test fun aFlatCurveStillGivesPeaksTwoHoursApart() {
         val peaks = HerinPeaks.dayPeaks(history(10, flat = true), todayStart, startHour, HerinMode.ALL_DAYS, 3, zone)
         assertEquals(3, peaks.size)
         assertTrue(peaks.zipWithNext().all { (a, b) -> b - a >= HerinPeaks.MIN_GAP_SLOTS })
+    }
+
+    @Test fun peaksTwoHoursApartAreBothKeptButNotCloserOnes() {
+        // Slots of 15 minutes: 8 slots = 2 h. Two small sommets 9 slots apart are both kept; 6 slots apart only the higher one is.
+        val curve = DoubleArray(HerinPeaks.SLOTS) { 100.0 }
+        curve[10] = 150.0; curve[19] = 140.0; curve[60] = 120.0
+        assertEquals(listOf(10, 19), HerinPeaks.peaks(curve, 2))
+        val close = DoubleArray(HerinPeaks.SLOTS) { 100.0 }
+        close[10] = 150.0; close[16] = 145.0; close[60] = 120.0
+        assertEquals(listOf(10, 60), HerinPeaks.peaks(close, 2))
     }
 
     @Test fun tooFewDaysForTheWeekdayModeGivesNoPeak() {

@@ -78,6 +78,9 @@ object HerinBasalBoost {
 
     const val FRESH_MS = 10 * 60_000L
 
+    /** The arrows that can give the factor: slight rise, rise, strong rise, very strong rise. Flat or falling: never. */
+    val RISING = setOf(TrendArrow.FORTY_FIVE_UP, TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP)
+
     fun factorOf(horizonMinutes: Int): Double = max(1.0, horizonMinutes / 60.0)
 
     fun factor(
@@ -89,7 +92,7 @@ object HerinBasalBoost {
         horizonMinutes: Int
     ): Double {
         if (now - glucoseTime >= FRESH_MS) return 1.0
-        if (trend != TrendArrow.FORTY_FIVE_UP) return 1.0
+        if (trend !in RISING) return 1.0
         if (!glucoseMgdl.isFinite() || glucoseMgdl < minBgMgdl) return 1.0
         return factorOf(horizonMinutes)
     }

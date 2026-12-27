@@ -23,9 +23,10 @@ class HerinBasalBoostTest {
         assertEquals(4.0, factor(horizon = 240), 1e-9)
     }
 
-    @Test fun `only the slight rise arrow gives the factor`() {
+    @Test fun `only the rising arrows give the factor`() {
+        val rising = setOf(TrendArrow.FORTY_FIVE_UP, TrendArrow.SINGLE_UP, TrendArrow.DOUBLE_UP, TrendArrow.TRIPLE_UP)
         for (t in TrendArrow.entries) {
-            val expected = if (t == TrendArrow.FORTY_FIVE_UP) 3.0 else 1.0
+            val expected = if (t in rising) 3.0 else 1.0
             assertEquals(expected, factor(trend = t), 1e-9, "arrow $t")
         }
     }
