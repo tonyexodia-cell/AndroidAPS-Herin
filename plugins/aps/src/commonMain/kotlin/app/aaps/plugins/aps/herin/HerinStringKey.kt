@@ -28,7 +28,8 @@ enum class HerinStringKey(
     MealCount("herin_meal_count", HerinMeal.DEFAULT_MEALS),
     MealDayStart("herin_meal_day_start", HerinMeal.DEFAULT_DAY_START),
     MealLog("herin_meal_log", ""),
-    HypoState("herin_hypo_state", "");
+    HypoState("herin_hypo_state", ""),
+    PreBolusState("herin_pre_bolus_state", "");
 
     override val title: TextRef
         get() = TextRef.Literal(
@@ -46,6 +47,7 @@ enum class HerinStringKey(
                 MealDayStart -> "Estimation insuline repas : heure de début de journée"
                 MealLog -> "Hérin : registre interne des repas"
                 HypoState -> "Hérin : état interne de la prévention des hypos"
+                PreBolusState -> "Hérin : état interne du pré-bolus"
             }
         )
     override val summary: TextRef?
@@ -61,16 +63,16 @@ enum class HerinStringKey(
             BasalMax -> TextRef.Literal("Plafond de basale (U/h) uniquement pendant que la basale dynamique est appliquée. Le reste du temps, le plafond habituel d'AAPS s'applique. Jamais plus bas que le plafond d'AAPS. Fonctionne aussi en mode simple. Désactivé : le plafond d'AAPS reste le même")
             MealCount -> TextRef.Literal("Expérimental. L'insuline des repas de la journée (dose totale moyenne moins la basale du profil) est partagée en autant de repas")
             MealDayStart -> TextRef.Literal("Expérimental. À cette heure, le compteur de repas repart à zéro et l'insuline déjà injectée est comptée depuis cette heure")
-            MealLog, HypoState -> null
+            MealLog, HypoState, PreBolusState -> null
         }
     override val preferenceType: PreferenceType
-        get() = if (this == Ledger || this == HypoState || this == MealLog || this == DLevel) PreferenceType.TEXT_FIELD else PreferenceType.LIST
+        get() = if (this == Ledger || this == HypoState || this == MealLog || this == PreBolusState || this == DLevel) PreferenceType.TEXT_FIELD else PreferenceType.LIST
     override val isPassword: Boolean = false
     override val isPin: Boolean = false
 
     // The record of Hérin's boluses belongs to this install and this pump: not exported.
     override val exportable: Boolean
-        get() = this != Ledger && this != HypoState && this != MealLog
+        get() = this != Ledger && this != HypoState && this != MealLog && this != PreBolusState
 
     // The frequency of the hypo prevention is only shown while its switch is on.
     override val dependency: BooleanPreferenceKey?

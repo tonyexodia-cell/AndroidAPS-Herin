@@ -203,7 +203,7 @@ class HerinPlugin(
         items = listOf(
             HerinStringKey.DMode, HerinStringKey.MinBg, HerinStringKey.Horizon, HerinStringKey.DLevelMode, HerinStringKey.DLevel,
             HerinBooleanKey.BasalDynamic, HerinStringKey.BasalMax, HerinBooleanKey.HypoPrevention, HerinStringKey.HypoThreshold, HerinStringKey.HypoMaxTarget, HerinBooleanKey.BolusBeeps,
-            HerinStringKey.MealCount, HerinStringKey.MealDayStart, HerinBooleanKey.MaxIobDynamic, HerinBooleanKey.InsulinSumSafety,
+            HerinStringKey.MealCount, HerinStringKey.MealDayStart, HerinBooleanKey.MaxIobDynamic, HerinBooleanKey.InsulinSumSafety, HerinBooleanKey.PreBolus,
             smb.getPreferenceScreenContent()
         ),
         icon = pluginDescription.icon
@@ -514,6 +514,7 @@ class HerinPlugin(
      * [Plan.units] is already rounded down to the pump step; 0.0 means nothing to deliver now.
      */
     private suspend fun plan(now: Long): Plan {
+        preSlot = null
         val last = persistenceLayer.getLastGlucoseValue()
         val profile = profileFunction.getProfile()
         if (last == null || profile == null) {
@@ -529,6 +530,9 @@ class HerinPlugin(
 
         val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         val dLevel = dLevelAt(now, profile, history, mode, horizonMin)
+
+        // Pre-bolus before a peak of the day (experimental): when due, it takes this turn.
+        preBolusPlan(now, profile, last, history, mode, horizonMin, used = true)?.let { return it }
 
         val result = HerinCalculator.compute(
             now = now,
@@ -559,6 +563,62 @@ class HerinPlugin(
             return Plan(0.0, last.value, used)
         }
         lastReason = "[${mode.id}] ${result.reason}"
+        return Plan(units, last.value, used)
+    }
+
+    // ---- Pre-bolus before the peaks of the day (experimental) ----
+
+    /** The peak a pre-bolus plan was made for, with its budget; read by [deliver] to note what was sent. Set by [plan] only. */
+    private class PreSlot(val peak: Long, val budget: Double)
+
+    private var preSlot: PreSlot? = null
+
+    /** The curve of the insulin alone (IOB) of the last run of the SMB, if it is recent: (time, mg/dL). Empty without. */
+    private fun iobPrediction(now: Long): List<Pair<Long, Double>> {
+        val result = smb.lastAPSResult ?: return emptyList()
+        if (now - result.date > HerinPreBolus.PREDICTION_FRESH_MS) return emptyList()
+        return result.predictionsAsGv.filter { it.sourceSensor == app.aaps.core.data.model.SourceSensor.IOB_PREDICTION }.map { it.timestamp to it.value }
+    }
+
+    /**
+     * The plan of a pre-bolus, or null when none is due now (or it cannot be given now: the regular Hérin calculation then goes on).
+     * Due: switch on, now inside the window of a peak (peak time minus the duration of the insulin, to the peak), glucose fresh and
+     * at least the minimum to deliver, and a dose above the pump step.
+     */
+    private suspend fun preBolusPlan(
+        now: Long,
+        profile: Profile,
+        last: GV,
+        history: List<HerinGlucose>,
+        mode: HerinMode,
+        horizonMin: Int,
+        used: Boolean
+    ): Plan? {
+        if (!preferences.get(HerinBooleanKey.PreBolus)) return null
+        val todayStart = mealDayStart(now)
+        val nextStart = mealDayStart(todayStart + T.hours(26L).msecs())
+        val peaks = dayPeakSlots(now)
+        val peakT = HerinPreBolus.activePeak(now, HerinPreBolus.peakTimes(todayStart, nextStart, peaks), T.mins(horizonMin.toLong()).msecs()) ?: return null
+        if (now - last.timestamp >= HerinCalculator.FRESH_MS || last.value < HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg))) {
+            skip("Pré-bolus : glycémie trop basse ou trop ancienne, attente jusqu'au pic")
+            return null
+        }
+        val share = mealShareCached(now, profile) ?: return null
+        val remainingMin = ((peakT - now) / 60_000L).toInt().coerceAtLeast(0)
+        val target = targetAtC(now, profile.getTargetMgdl(), history, mode, remainingMin)
+        val prediction = HerinPreBolus.predictionAt(iobPrediction(now), peakT)
+        val state = HerinPreBolus.parse(preferences.get(HerinStringKey.PreBolusState))?.takeIf { it.peak == peakT }
+        val calc = HerinPreBolus.dose(share, herinIob(now, profile.iCfg.dia), state, prediction, target, profile.getIsfMgdl("Herin"))
+        val pump = activePlugin.activePump
+        val units = HerinCalculator.roundNearest(calc.dose, pump.bolusStepSize(calc.dose))
+        aapsLogger.debug(LTag.APS, "Herin ${calc.reason} (pic dans $remainingMin min, cible=$target, prédiction=$prediction)")
+        if (units <= 0.0) return null
+        if (pump.isSuspended()) {
+            skip("Pompe suspendue")
+            return null
+        }
+        lastReason = "[pré-bolus] ${calc.reason}"
+        preSlot = PreSlot(peakT, calc.budget)
         return Plan(units, last.value, used)
     }
 
@@ -669,6 +729,10 @@ class HerinPlugin(
         recordDelivery(sentAt, units)
         val enact = commandQueue.bolus(info)
         if (!enact.success && !enact.enacted) forgetDelivery(sentAt, units)
+        if (enact.success || enact.enacted) preSlot?.let { slot ->
+            val old = HerinPreBolus.parse(preferences.get(HerinStringKey.PreBolusState))?.takeIf { it.peak == slot.peak }
+            preferences.put(HerinStringKey.PreBolusState, HerinPreBolus.format(HerinPreBolus.State(slot.peak, old?.budget ?: slot.budget, (old?.sent ?: 0.0) + units)))
+        }
         lastReason = "Hérin ${units}U success=${enact.success} enacted=${enact.enacted} ($lastReason)"
         aapsLogger.debug(LTag.APS, lastReason)
         // Refused by the queue before anything was sent (a bolus or SMB got in first): same as busy.
@@ -772,8 +836,7 @@ class HerinPlugin(
         val now = dateUtil.now()
         sumCache?.let { if (now - it.first in 0 until SUM_CACHE_MS) return it.second }
         val blocked = try {
-            val share = shareCache?.takeIf { now - it.first in 0 until SHARE_CACHE_MS }?.second
-                ?: profileFunction.getProfile()?.let { mealShare(it) }.also { shareCache = now to it }
+            val share = profileFunction.getProfile()?.let { mealShareCached(now, it) }
             val hours = smb.patientWindowHours()
             val boluses = persistenceLayer.getBolusesFromTime(now - hours * 3_600_000L, true)
                 .filter { it.isValid && it.type != BS.Type.PRIMING }
@@ -790,6 +853,12 @@ class HerinPlugin(
         }
         sumCache = now to blocked
         return blocked
+    }
+
+    /** The share of one meal, kept 10 minutes (the calculation reads 7 days of totals). */
+    private suspend fun mealShareCached(now: Long, profile: Profile): Double? {
+        shareCache?.takeIf { now - it.first in 0 until SHARE_CACHE_MS }?.let { return it.second }
+        return mealShare(profile).also { shareCache = now to it }
     }
 
     /** The share of one meal (C2): (daily dose used - profile basal over 24 h) / meals per day. Null without any whole day of data. */

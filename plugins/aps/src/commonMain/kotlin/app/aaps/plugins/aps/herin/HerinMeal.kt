@@ -58,14 +58,15 @@ object HerinMeal {
     }
 
     /**
-     * Share of the meal given at once, by insulin (the duration set in the Hérin settings): regular insulin (4 h) the whole share,
-     * NovoRapid / Humalog / Aspart / Lyumjev / Fiasp (2 h 45 and 3 h) two thirds, Apidra (2 h) one third.
+     * Share of the meal given at once, by insulin (the duration set in the Hérin settings): regular insulin (4 h) three quarters of the share,
+     * NovoRapid / Humalog / Aspart / Lyumjev / Fiasp (2 h 45 and 3 h) two quarters, Apidra (2 h) one quarter.
+     * The last quarter is given ahead by the pre-bolus; if it could not be given it stays in the shortfall.
      * What is not given stays in the shortfall and is added at the next meal.
      */
     fun factor(horizonMinutes: Int): Double = when {
-        horizonMinutes >= 240 -> 1.0
-        horizonMinutes <= 120 -> 1.0 / 3.0
-        else                  -> 2.0 / 3.0
+        horizonMinutes >= 240 -> 3.0 / 4.0
+        horizonMinutes <= 120 -> 1.0 / 4.0
+        else                  -> 2.0 / 4.0
     }
 
     fun insulinLabel(horizonMinutes: Int): String = when {

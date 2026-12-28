@@ -80,10 +80,10 @@ class HerinMealTest {
     }
 
     @Test fun factorByInsulin() {
-        assertEquals(1.0, HerinMeal.factor(240), 1e-9)
-        assertEquals(2.0 / 3.0, HerinMeal.factor(180), 1e-9)
-        assertEquals(2.0 / 3.0, HerinMeal.factor(165), 1e-9)
-        assertEquals(1.0 / 3.0, HerinMeal.factor(120), 1e-9)
+        assertEquals(3.0 / 4.0, HerinMeal.factor(240), 1e-9)
+        assertEquals(2.0 / 4.0, HerinMeal.factor(180), 1e-9)
+        assertEquals(2.0 / 4.0, HerinMeal.factor(165), 1e-9)
+        assertEquals(1.0 / 4.0, HerinMeal.factor(120), 1e-9)
     }
 
     @Test fun twoThirdsOfTheShareAtTheFirstMeal() {
