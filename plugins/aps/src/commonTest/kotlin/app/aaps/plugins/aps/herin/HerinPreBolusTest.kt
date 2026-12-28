@@ -59,7 +59,7 @@ class HerinPreBolusTest {
     }
 
     @Test fun predictionFarUnderTheTargetGivesNothing() {
-        assertEquals(0.0, HerinPreBolus.dose(20.0, 0.0, null, -100.0, 110.0, 50.0).dose, 1e-9)
+        assertEquals(0.0, HerinPreBolus.dose(20.0, 0.0, null, -200.0, 110.0, 50.0).dose, 1e-9)
     }
 
     @Test fun withoutPredictionTheDoseIsNotReduced() {

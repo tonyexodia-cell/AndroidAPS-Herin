@@ -119,6 +119,6 @@ enum class HerinStringKey(
             }
             MealCount -> HerinMeal.MEALS_OPTIONS.associate { it.toString() to TextRef.Literal("$it repas par jour") }
             MealDayStart -> HerinMeal.DAY_START_OPTIONS.associate { it.toString() to TextRef.Literal("$it h") }
-            Ledger, HypoState, MealLog, DLevel -> emptyMap()
+            Ledger, HypoState, MealLog, DLevel, PreBolusState -> emptyMap()
         }
 }
