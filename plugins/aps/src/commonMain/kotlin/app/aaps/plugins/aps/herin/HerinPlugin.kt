@@ -608,7 +608,7 @@ class HerinPlugin(
         val target = targetAtC(now, profile.getTargetMgdl(), history, mode, remainingMin)
         val prediction = HerinPreBolus.predictionAt(iobPrediction(now), peakT)
         val state = HerinPreBolus.parse(preferences.get(HerinStringKey.PreBolusState))?.takeIf { it.peak == peakT }
-        val calc = HerinPreBolus.dose(share, herinIob(now, profile.iCfg.dia), state, prediction, target, profile.getIsfMgdl("Herin"))
+        val calc = HerinPreBolus.dose(share, herinIob(now, (profile.iCfg?.dia ?: 12.0)), state, prediction, target, profile.getIsfMgdl("Herin"))
         val pump = activePlugin.activePump
         val units = HerinCalculator.roundNearest(calc.dose, pump.bolusStepSize(calc.dose))
         aapsLogger.debug(LTag.APS, "Herin ${calc.reason} (pic dans $remainingMin min, cible=$target, prédiction=$prediction)")
