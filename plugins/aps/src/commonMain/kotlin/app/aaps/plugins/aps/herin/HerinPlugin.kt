@@ -440,7 +440,7 @@ class HerinPlugin(
      */
     private suspend fun herinIob(now: Long, diaHours: Double): Double {
         val boluses = persistenceLayer.getBolusesFromTime(now - (diaHours * 3_600_000.0).toLong(), true)
-        return herinBoluses(boluses).sumOf { it.iobCalc(now).iobContrib }
+        return herinRegularBoluses(boluses).sumOf { it.iobCalc(now).iobContrib }
     }
 
     override suspend fun herinIob(): Double = herinIob(dateUtil.now(), 12.0)
@@ -456,8 +456,19 @@ class HerinPlugin(
         return boluses.filter { it.id in ids }
     }
 
-    private fun recordDelivery(time: Long, units: Double) {
-        val entries = HerinLedger.prune(HerinLedger.parse(preferences.get(HerinStringKey.Ledger)), time) + HerinEntry(time, units)
+    /** The boluses of Hérin without its pre-boluses: what counts in the IA-H. The pre-boluses stay hidden from the base algorithm. */
+    private fun herinRegularBoluses(boluses: List<BS>): List<BS> {
+        val entries = HerinLedger.parse(preferences.get(HerinStringKey.Ledger))
+        if (entries.isEmpty()) return emptyList()
+        val candidates = boluses
+            .filter { it.isValid && it.type == BS.Type.SMB }
+            .map { HerinCandidate(it.id, it.timestamp, it.amount) }
+        val matched = HerinLedger.matchEntries(entries, candidates)
+        return boluses.filter { matched[it.id]?.pre == false }
+    }
+
+    private fun recordDelivery(time: Long, units: Double, pre: Boolean = false) {
+        val entries = HerinLedger.prune(HerinLedger.parse(preferences.get(HerinStringKey.Ledger)), time) + HerinEntry(time, units, pre)
         preferences.put(HerinStringKey.Ledger, HerinLedger.format(entries))
     }
 
@@ -608,7 +619,7 @@ class HerinPlugin(
         val target = targetAtC(now, profile.getTargetMgdl(), history, mode, remainingMin)
         val prediction = HerinPreBolus.predictionAt(iobPrediction(now), peakT)
         val state = HerinPreBolus.parse(preferences.get(HerinStringKey.PreBolusState))?.takeIf { it.peak == peakT }
-        val calc = HerinPreBolus.dose(share, herinIob(now, (profile.iCfg?.dia ?: 12.0)), state, prediction, target, profile.getIsfMgdl("Herin"))
+        val calc = HerinPreBolus.dose(share, state, prediction, target, profile.getIsfMgdl("Herin"))
         val pump = activePlugin.activePump
         val units = HerinCalculator.roundNearest(calc.dose, pump.bolusStepSize(calc.dose))
         aapsLogger.debug(LTag.APS, "Herin ${calc.reason} (pic dans $remainingMin min, cible=$target, prédiction=$prediction)")
@@ -726,7 +737,7 @@ class HerinPlugin(
         uel.log(action = Action.BOLUS, source = Sources.Loop, note = "Hérin", value = ValueWithUnit.Insulin(units))
         // Written down BEFORE sending: the pump driver stores the bolus while it is still being delivered.
         val sentAt = dateUtil.now()
-        recordDelivery(sentAt, units)
+        recordDelivery(sentAt, units, pre = preSlot != null)
         val enact = commandQueue.bolus(info)
         if (!enact.success && !enact.enacted) forgetDelivery(sentAt, units)
         if (enact.success || enact.enacted) preSlot?.let { slot ->
@@ -801,7 +812,7 @@ class HerinPlugin(
         val minBg = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg))
         val step = activePlugin.activePump.bolusStepSize(1.0)
         // Hérin's boluses already delivered, with the insulin curve of their profile; a simulated dose uses the one of now.
-        val existing = herinBoluses(persistenceLayer.getBolusesFromTime(now - (profile.iCfg.dia * 3_600_000.0).toLong(), true))
+        val existing = herinRegularBoluses(persistenceLayer.getBolusesFromTime(now - (profile.iCfg.dia * 3_600_000.0).toLong(), true))
         val unit = BS(timestamp = now, amount = 1.0, type = BS.Type.SMB, iCfg = profile.iCfg)
         val iobAtC = HerinIobForecast.iobAtC(
             now = now,

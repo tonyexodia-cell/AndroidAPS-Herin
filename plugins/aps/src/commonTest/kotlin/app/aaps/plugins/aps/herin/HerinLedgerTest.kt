@@ -68,4 +68,19 @@ class HerinLedgerTest {
         )
         assertEquals(setOf(2L), ids)
     }
+
+    @Test fun `a pre-bolus entry keeps its mark through format and parse`() {
+        val entries = listOf(HerinEntry(t0, 0.65), HerinEntry(t0 + 20 * min, 5.0, pre = true))
+        assertEquals(entries, HerinLedger.parse(HerinLedger.format(entries)))
+        assertEquals(listOf(HerinEntry(t0, 0.5)), HerinLedger.parse("$t0,0.5,x;$t0,0.5"))
+    }
+
+    @Test fun `matched entries tell which boluses are pre-boluses`() {
+        val matched = HerinLedger.matchEntries(
+            listOf(HerinEntry(t0, 1.0), HerinEntry(t0 + 20 * min, 5.0, pre = true)),
+            listOf(HerinCandidate(1, t0 + min, 1.0), HerinCandidate(2, t0 + 21 * min, 5.0))
+        )
+        assertEquals(false, matched[1L]?.pre)
+        assertEquals(true, matched[2L]?.pre)
+    }
 }

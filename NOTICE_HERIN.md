@@ -280,7 +280,7 @@ Exemple avec Humalog : C2 = 9 U, repas 1 sans IA : 6 U ; repas 2, si rien n'a é
 | **Estimation insuline repas : heure de début de journée** | Liste 0 h à 12 h | 6 h | Remise à zéro du compteur de repas |
 | **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par (part d'un repas × facteur de l'insuline) − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
 | **Sécurité somme d'insuline (expérimental)** | Interrupteur | Désactivé | Si l'insuline hors basale de la période (2, 3 ou 4 h selon l'âge du patient) atteint la part d'un repas complète : plus de SMB ni de bolus Hérin. Voir le § 3 quinquies. |
-| **Pré-bolus avant les pics (expérimental)** | Interrupteur | Désactivé | Avant chaque pic de la journée, Hérin monte son IA au quart de la part d'un repas, réduit par la prédiction de l'insuline seule. Voir le § 3 sexies. |
+| **Pré-bolus avant les pics (expérimental)** | Interrupteur | Désactivé | Avant chaque pic de la journée, Hérin donne le quart de la part d'un repas, réduit par la prédiction de l'insuline seule (rien sans prédiction). Voir le § 3 sexies. |
 
 ## 3 quater. IA max SMB dynamique (expérimental)
 
@@ -291,7 +291,7 @@ Un réglage Hérin, **« IA max SMB dynamique »**, désactivé par défaut. Act
 
 Le facteur suit l'insuline choisie dans le réglage « Horizon », comme l'estimation repas : **Umuline / Actrapid : 3/4** (part moins 1/4) ; **NovoRapid, Humalog, Aspart, Lyumjev, Fiasp : 2/4** (part moins 2/4) ; **Apidra : 1/4** (part moins 3/4). Le reste du repas se donne plus tard avec l'estimation repas.
 - **Part d'un repas** : la même valeur que « part du repas » dans l'estimation de l'insuline repas (voir § 3 ter). Elle ne change pas dans la journée (seulement à minuit, quand le DTQ se recalcule, ou si le profil ou le nombre de repas change).
-- **IA-H prévue à C** : ce qu'il restera à l'heure C de l'insuline de Hérin (IA-H actuelle, avec sa décroissance) **plus** ce que Hérin livrera encore d'ici C. Hérin ne dépend pas de la glycémie du moment mais de l'historique (D), donc on peut le rejouer cycle après cycle : à chaque cycle, il livre si la glycémie habituelle de ce moment (médiane des jours passés) est au moins égale à la glycémie minimale pour livrer, et ne livre pas sinon, avec la même formule (H = G − IA-H). Chaque dose simulée décroît ensuite comme une vraie. La glycémie future réelle n'est pas connue : c'est une prévision.
+- **IA-H prévue à C** : ce qu'il restera à l'heure C de l'insuline de Hérin (IA-H actuelle, avec sa décroissance) **plus** ce que Hérin livrera encore d'ici C. Les pré-boluses (§ 3 sexies) n'y sont pas comptés. Hérin ne dépend pas de la glycémie du moment mais de l'historique (D), donc on peut le rejouer cycle après cycle : à chaque cycle, il livre si la glycémie habituelle de ce moment (médiane des jours passés) est au moins égale à la glycémie minimale pour livrer, et ne livre pas sinon, avec la même formule (H = G − IA-H). Chaque dose simulée décroît ensuite comme une vraie. La glycémie future réelle n'est pas connue : c'est une prévision.
 - **Pas de plancher** : l'IA de basale d'AAPS est nette (seule la différence avec la basale du profil compte), donc ta basale programmée n'ajoute rien. Quand le plafond est à 0, la basale du profil continue et **Hérin livre normalement** (il ne lit pas ce plafond) ; seuls le SMB et les basales au-dessus du profil (dont la basale dynamique) sont bloqués tant que l'IA est au-dessus du plafond.
 - **Ce n'est pas une limite d'IA totale** : les bolus manuels, ceux de l'estimation repas et ceux de Hérin ne sont pas bloqués par ce plafond.
 - Les autres réglages du SMB (multiplicateur, basale max…) continuent de s'appliquer et modèrent le SMB à l'intérieur du plafond.
@@ -319,16 +319,16 @@ Un réglage Hérin, **« Pré-bolus avant les pics »**, désactivé par défaut
 
 - **Les pics** sont ceux de la basale dynamique (§ 3 bis) : les x sommets de la journée habituelle, x étant le nombre de repas par jour.
 - **La fenêtre** de chaque pic va de **« heure du pic moins X » jusqu'à l'heure du pic**, X étant la durée de l'insuline choisie avec « Quel est votre insuline (C) » (3 h pour Humalog). La journée est comptée comme un cercle : un pic à 7 h avec X = 3 h ouvre sa fenêtre à 4 h du matin.
-- **La dose visée** : Hérin monte **sa propre IA (IA-H)** jusqu'au **quart de la part d'un repas** (C2 ÷ 4), soit C2 ÷ 4 − IA-H, arrondie au pas de la pompe. Si l'IA-H est déjà à C2 ÷ 4 ou plus, rien n'est donné.
-- **La prédiction** : Hérin lit la **prédiction de l'insuline seule (IOB)** du SMB à l'heure du pic, si elle a moins de 10 minutes. Elle ne suppose aucun repas.
+- **La dose visée** : le **quart de la part d'un repas** (C2 ÷ 4), **quelle que soit l'IA de Hérin**. L'IA-H n'est pas retranchée : la prédiction fait déjà le travail de garde-fou, la retrancher aussi compterait deux fois. Arrondie au pas de la pompe.
+- **La prédiction** : Hérin lit la **prédiction de l'insuline seule (IOB)** du SMB à l'heure du pic, si elle a moins de 10 minutes. Elle ne suppose aucun repas et ne voit pas les bolus de Hérin.
   - Prédiction à la cible ou au-dessus : la dose est entière.
   - Prédiction sous la cible : la dose est réduite de **ce qui manque, divisé par l'ISF** : (cible − prédiction) ÷ ISF.
   - La cible est celle **qui sera en action à l'heure du pic** (cible temporaire déjà posée à ce moment-là, ou cible dynamique de Hérin, ou cible du profil).
-  - Sans prédiction récente, la dose n'est pas réduite : les autres sécurités s'appliquent.
-- **Ce qui manque est envoyé plus tard** : à chaque cycle de 9 minutes dans la fenêtre, Hérin recalcule. Si la prédiction a remonté, il envoie le complément. Au total, il n'envoie **jamais plus que le budget de ce pic** (C2 ÷ 4 − IA-H, mesuré au premier envoi), même si l'IA-H redescend. La prédiction tient déjà compte de l'insuline envoyée pour ce pic : Hérin ne complète donc que si la prédiction remonte vraiment.
+  - **Sans prédiction récente, aucune dose n'est envoyée** : la prédiction est le seul garde-fou du pré-bolus. Hérin réessaie à chaque cycle. Sans prédiction avant l'heure du pic, l'action est abandonnée pour ce pic.
+- **Ce qui manque est envoyé plus tard** : à chaque cycle de 9 minutes dans la fenêtre, Hérin recalcule. Si la prédiction a remonté, il envoie le complément. Au total, il n'envoie **jamais plus que le budget de ce pic** (C2 ÷ 4). La prédiction ne voit pas le pré-bolus : Hérin retient ce qui a déjà été envoyé pour ce pic et ne complète que si la prédiction remonte.
 - **Glycémie** : au moins égale à la glycémie minimale pour livrer, et de moins de 10 minutes. Sinon Hérin attend et réessaie à chaque cycle. À l'heure du pic, la fenêtre se ferme et l'action est abandonnée.
 - **Sécurités** : la **sécurité somme d'insuline** s'applique (si la somme atteint la part d'un repas, rien n'est donné). Les autres règles de livraison de Hérin (mode boucle fermée ou validation en boucle ouverte, pompe prête et non suspendue) restent les mêmes. L'IA max SMB n'agit pas sur Hérin.
-- **Comptabilité** : c'est un bolus de Hérin, enregistré dans son registre : il compte dans l'IA-H, et réduit donc la dose normale de Hérin qui suit.
+- **Comptabilité** : c'est un bolus de Hérin, mais **à part** : il est **retiré de l'IA-H** (il ne réduit pas la dose normale de Hérin et n'entre pas dans l'IA max SMB dynamique) et **caché de l'IA que lit le SMB**, comme les autres bolus de Hérin. Il **reste dans l'IA totale** (écran, calculateur de bolus, graphiques), dans la sécurité somme d'insuline et dans D (estimation repas).
 - **Au tour du pré-bolus**, la dose normale de Hérin n'est pas calculée : le pré-bolus prend le cycle.
 - **Sans repas**, la dose de pré-bolus (environ un quart de repas) n'est pas compensée par des glucides : surveille ta glycémie, et utilise la cible temporaire ou arrête le réglage si besoin.
 

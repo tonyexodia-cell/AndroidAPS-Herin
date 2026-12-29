@@ -8,9 +8,10 @@ import kotlin.math.round
  * Pre-bolus before the peaks of the day (experimental), without any data access.
  *
  * For each of the x peaks of the usual day ([HerinPeaks]), from "peak time minus X" (X = the duration of the insulin, "Quel est votre
- * insuline (C)") until the peak, Hérin raises its own IOB (IA-H) to one quarter of the share of a meal (C2 / 4). The dose is reduced
+ * insuline (C)") until the peak, Hérin gives one quarter of the share of a meal (C2 / 4), whatever the IA-H. The dose is reduced
  * when the prediction of the insulin alone (IOB) at the peak time is under the target: what is missing, divided by the ISF.
- * Without a recent prediction, the dose is not reduced. Delivered as a Hérin bolus, so it counts in the IA-H.
+ * Without a recent prediction nothing is given (the prediction is the only guard). Delivered as a Hérin bolus marked as a
+ * pre-bolus: hidden from the base algorithm, left out of the IA-H, but part of the total IOB.
  */
 object HerinPreBolus {
 
@@ -61,27 +62,29 @@ object HerinPreBolus {
 
     /**
      * The dose to deliver now for the peak.
-     * - budget: the one noted at the first delivery for this peak, else C2/4 minus the IA-H of now (never negative);
-     * - shortfall: what the prediction misses to reach the target, in units (divided by the ISF), 0 without prediction;
+     * - budget: C2/4 (the one noted at the first delivery for this peak when there is one);
+     * - shortfall: what the prediction misses to reach the target, in units (divided by the ISF);
+     * - no prediction: no dose;
      * - allowed total for this peak = budget - shortfall; dose = allowed total - what was already sent for this peak.
-     * The prediction already includes the insulin sent, so a top-up only comes when the prediction rises.
+     * The prediction does not see the pre-bolus (hidden from the base algorithm), so what was sent is taken off here:
+     * a top-up only comes when the prediction rises.
      */
     fun dose(
         share: Double,
-        iobH: Double,
         state: State?,
         predictionAtPeak: Double?,
         targetMgdl: Double,
         isfMgdl: Double
     ): Result {
-        val budget = state?.budget ?: max(0.0, share / SHARE_DIVISOR - iobH)
-        val shortfall = if (predictionAtPeak != null && isfMgdl > 0.0) max(0.0, targetMgdl - predictionAtPeak) / isfMgdl else 0.0
+        val budget = state?.budget ?: max(0.0, share / SHARE_DIVISOR)
+        if (predictionAtPeak == null || isfMgdl <= 0.0) {
+            return Result(0.0, budget, "pré-bolus: pas de prédiction récente, attente (budget ${r2(budget)} U)")
+        }
+        val shortfall = max(0.0, targetMgdl - predictionAtPeak) / isfMgdl
         val allowed = max(0.0, budget - shortfall)
         val sent = state?.sent ?: 0.0
         val dose = max(0.0, allowed - sent)
-        val reason = "pré-bolus: budget ${r2(budget)} U (C2/4=${r2(share / SHARE_DIVISOR)} - IA-H ${r2(iobH)}), " +
-            "manque prédiction ${r2(shortfall)} U" + (if (predictionAtPeak == null) " (pas de prédiction)" else "") +
-            ", déjà envoyé ${r2(sent)} U -> ${r2(dose)} U"
+        val reason = "pré-bolus: budget ${r2(budget)} U (C2/4), manque prédiction ${r2(shortfall)} U, déjà envoyé ${r2(sent)} U -> ${r2(dose)} U"
         return Result(dose, budget, reason)
     }
 }
