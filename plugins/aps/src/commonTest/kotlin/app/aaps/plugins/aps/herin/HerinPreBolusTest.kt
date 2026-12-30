@@ -87,4 +87,21 @@ class HerinPreBolusTest {
         assertNotNull(HerinPreBolus.parse("1;2;3"))
         assertTrue(HerinPreBolus.format(null).isEmpty())
     }
+
+    @Test fun theAlertIsPutOffForTwentyMinutes() {
+        val now = 1_000 * h
+        val until = HerinPreBolus.snoozeUntil(now)
+        assertEquals(now + 20 * min, until)
+        assertEquals(false, HerinPreBolus.alertAllowed(now, until))
+        assertEquals(false, HerinPreBolus.alertAllowed(now + 20 * min - 1, until))
+        assertEquals(true, HerinPreBolus.alertAllowed(now + 20 * min, until))
+        assertEquals(true, HerinPreBolus.alertAllowed(now, 0L))
+    }
+
+    @Test fun whatWasNotInjectedIsInTheNextDoseWithoutBeingCountedTwice() {
+        // Nothing injected after the first alert: the next dose is the same budget, not twice.
+        assertEquals(5.0, HerinPreBolus.dose(20.0, null, 140.0, 110.0, 50.0).dose, 1e-9)
+        // Part injected (4 U of 5): the next alert holds the rest only.
+        assertEquals(1.0, HerinPreBolus.dose(20.0, HerinPreBolus.State(100 * h, 5.0, 4.0), 140.0, 110.0, 50.0).dose, 1e-9)
+    }
 }

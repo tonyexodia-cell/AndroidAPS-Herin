@@ -280,7 +280,7 @@ Exemple avec Humalog : C2 = 9 U, repas 1 sans IA : 6 U ; repas 2, si rien n'a é
 | **Estimation insuline repas : heure de début de journée** | Liste 0 h à 12 h | 6 h | Remise à zéro du compteur de repas |
 | **IA max SMB dynamique (expérimental)** | Interrupteur | Désactivé | Remplace l'IA max du SMB par (part d'un repas × facteur de l'insuline) − IA-H prévue à C (sans plancher). Sans effet en mode simple. Voir le § 3 quater. |
 | **Sécurité somme d'insuline (expérimental)** | Interrupteur | Désactivé | Si l'insuline hors basale de la période (2, 3 ou 4 h selon l'âge du patient) atteint la part d'un repas complète : plus de SMB ni de bolus Hérin. Voir le § 3 quinquies. |
-| **Pré-bolus avant les pics (expérimental)** | Interrupteur | Désactivé | Avant chaque pic de la journée, Hérin donne le quart de la part d'un repas, réduit par la prédiction de l'insuline seule (rien sans prédiction). Voir le § 3 sexies. |
+| **Pré-bolus avant les pics (expérimental)** | Interrupteur | Désactivé | Avant chaque pic de la journée, Hérin propose (alerte : Injecter / Redemander dans 20 min) le quart de la part d'un repas, réduit par la prédiction de l'insuline seule (rien sans prédiction). Voir le § 3 sexies. |
 
 ## 3 quater. IA max SMB dynamique (expérimental)
 
@@ -315,7 +315,7 @@ Un réglage Hérin, **« Sécurité somme d'insuline »**, désactivé par défa
 
 ## 3 sexies. Pré-bolus avant les pics (expérimental)
 
-Un réglage Hérin, **« Pré-bolus avant les pics »**, désactivé par défaut. Il donne un bolus **avant** chaque pic habituel de la journée, pour que l'insuline agisse au moment où la glycémie monte d'habitude.
+Un réglage Hérin, **« Pré-bolus avant les pics »**, désactivé par défaut. Il propose un bolus **avant** chaque pic habituel de la journée, pour que l'insuline agisse au moment où la glycémie monte d'habitude. **Il n'est jamais envoyé tout seul** : une alerte te montre la dose, et c'est toi qui décides.
 
 - **Les pics** sont ceux de la basale dynamique (§ 3 bis) : les x sommets de la journée habituelle, x étant le nombre de repas par jour.
 - **La fenêtre** de chaque pic va de **« heure du pic moins X » jusqu'à l'heure du pic**, X étant la durée de l'insuline choisie avec « Quel est votre insuline (C) » (3 h pour Humalog). La journée est comptée comme un cercle : un pic à 7 h avec X = 3 h ouvre sa fenêtre à 4 h du matin.
@@ -325,11 +325,12 @@ Un réglage Hérin, **« Pré-bolus avant les pics »**, désactivé par défaut
   - Prédiction sous la cible : la dose est réduite de **ce qui manque, divisé par l'ISF** : (cible − prédiction) ÷ ISF.
   - La cible est celle **qui sera en action à l'heure du pic** (cible temporaire déjà posée à ce moment-là, ou cible dynamique de Hérin, ou cible du profil).
   - **Sans prédiction récente, aucune dose n'est envoyée** : la prédiction est le seul garde-fou du pré-bolus. Hérin réessaie à chaque cycle. Sans prédiction avant l'heure du pic, l'action est abandonnée pour ce pic.
-- **Ce qui manque est envoyé plus tard** : à chaque cycle de 9 minutes dans la fenêtre, Hérin recalcule. Si la prédiction a remonté, il envoie le complément. Au total, il n'envoie **jamais plus que le budget de ce pic** (C2 ÷ 4). La prédiction ne voit pas le pré-bolus : Hérin retient ce qui a déjà été envoyé pour ce pic et ne complète que si la prédiction remonte.
+- **Ce qui manque revient plus tard** : à chaque cycle de 9 minutes dans la fenêtre, Hérin recalcule. Si seule une partie était permise (prédiction sous la cible) et que la prédiction remonte, l'alerte revient avec le reste. Au total, il ne propose **jamais plus que le budget de ce pic** (C2 ÷ 4). La prédiction ne voit pas le pré-bolus : Hérin retient ce que tu as déjà injecté pour ce pic.
+- **L'alerte** : elle montre la dose, avec deux boutons, **Injecter** et **Redemander dans 20 minutes**. Elle fonctionne en boucle fermée comme en boucle ouverte, et se renouvelle à chaque cycle (une seule alerte à la fois, avec la dose du moment). **Injecter** recalcule la dose avec les données du moment : elle ne dépasse jamais celle affichée. **Redemander** fait disparaître l'alerte pendant 20 minutes (elle revient ensuite au cycle suivant, soit 20 à 29 minutes plus tard). Ce qui n'a pas été injecté n'est pas perdu : la nouvelle alerte recalcule « budget − manque de prédiction − déjà injecté », donc le reste s'y retrouve sans être compté deux fois, et la dose peut être plus petite si la prédiction a baissé. L'alerte disparaît à l'heure du pic, ou si la glycémie, la prédiction ou une sécurité ne le permet plus. Si la pompe est occupée à l'injection, l'alerte revient au cycle suivant.
 - **Glycémie** : au moins égale à la glycémie minimale pour livrer, et de moins de 10 minutes. Sinon Hérin attend et réessaie à chaque cycle. À l'heure du pic, la fenêtre se ferme et l'action est abandonnée.
 - **Sécurités** : la **sécurité somme d'insuline** s'applique (si la somme atteint la part d'un repas, rien n'est donné). Les autres règles de livraison de Hérin (mode boucle fermée ou validation en boucle ouverte, pompe prête et non suspendue) restent les mêmes. L'IA max SMB n'agit pas sur Hérin.
 - **Comptabilité** : c'est un bolus de Hérin, mais **à part** : il est **retiré de l'IA-H** (il ne réduit pas la dose normale de Hérin et n'entre pas dans l'IA max SMB dynamique) et **caché de l'IA que lit le SMB**, comme les autres bolus de Hérin. Il **reste dans l'IA totale** (écran, calculateur de bolus, graphiques), dans la sécurité somme d'insuline et dans D (estimation repas).
-- **Au tour du pré-bolus**, la dose normale de Hérin n'est pas calculée : le pré-bolus prend le cycle.
+- **La dose normale de Hérin continue** pendant qu'une alerte attend : le pré-bolus ne prend plus son tour.
 - **Sans repas**, la dose de pré-bolus (environ un quart de repas) n'est pas compensée par des glucides : surveille ta glycémie, et utilise la cible temporaire ou arrête le réglage si besoin.
 
 ## 4. Les réglages, un par un

@@ -10,12 +10,16 @@ import kotlin.math.round
  * For each of the x peaks of the usual day ([HerinPeaks]), from "peak time minus X" (X = the duration of the insulin, "Quel est votre
  * insuline (C)") until the peak, Hérin gives one quarter of the share of a meal (C2 / 4), whatever the IA-H. The dose is reduced
  * when the prediction of the insulin alone (IOB) at the peak time is under the target: what is missing, divided by the ISF.
- * Without a recent prediction nothing is given (the prediction is the only guard). Delivered as a Hérin bolus marked as a
- * pre-bolus: hidden from the base algorithm, left out of the IA-H, but part of the total IOB.
+ * Without a recent prediction nothing is given (the prediction is the only guard). Never delivered by itself: an alert asks the
+ * user (Injecter / Redemander dans 20 minutes). Delivered as a Hérin bolus marked as a pre-bolus: hidden from the base algorithm, left out of the IA-H, but part of the total IOB.
  */
 object HerinPreBolus {
 
     const val SHARE_DIVISOR = 4.0
+    /** "Redemander dans ...": no alert for this long. */
+    const val SNOOZE_MIN = 20
+    /** An alert not renewed disappears by itself after this long (it is renewed at each cycle). */
+    const val ALERT_VALID_MIN = 12
     /** The prediction used must have been calculated less than this long ago. */
     const val PREDICTION_FRESH_MS = 10 * 60_000L
     /** The prediction point used is the one nearest to the peak time, if it is within this distance of it. */
@@ -55,6 +59,12 @@ object HerinPreBolus {
             .minByOrNull { abs(it.first - time) }
             ?.takeIf { abs(it.first - time) <= PREDICTION_TOLERANCE_MS }
             ?.second
+
+    /** The time before which no alert comes back after "Redemander". */
+    fun snoozeUntil(now: Long): Long = now + SNOOZE_MIN * 60_000L
+
+    /** False while the alert is put off. */
+    fun alertAllowed(now: Long, snoozeUntil: Long): Boolean = now >= snoozeUntil
 
     private fun r2(x: Double): Double = round(x * 100.0) / 100.0
 

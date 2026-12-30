@@ -263,7 +263,11 @@ enum class NotificationId(
     // A real pump is selected, but AAPS has no Bluetooth (Nearby devices) permission, so no command can reach the
     // pump and the queue fails them (#5440). It removes itself once the permission is back. IMPORTANT, not URGENT:
     // a bolus that fails because of it raises its own alarm. Appended at the END for the same reason as above.
-    BLUETOOTH_PERMISSION_MISSING(IMPORTANT, PUMP);
+    BLUETOOTH_PERMISSION_MISSING(IMPORTANT, PUMP),
+
+    // Hérin: a pre-bolus before a peak of the day is due; the user chooses to inject it or to be asked again later.
+    // Appended at the END for the same reason as above.
+    HERIN_PREBOLUS(IMPORTANT, LOOP);
 
     companion object {
 

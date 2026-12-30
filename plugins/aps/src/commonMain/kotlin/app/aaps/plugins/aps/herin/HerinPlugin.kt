@@ -408,6 +408,7 @@ class HerinPlugin(
         // Safety: the insulin outside the basal of the period has reached one meal: no Hérin dose, even a waiting one.
         if (insulinSumBlocked()) {
             clearPending()
+            dismissPreAlert()
             skip("Sécurité somme d'insuline : la part d'un repas est atteinte sur la période, aucune dose Hérin")
             return
         }
@@ -542,8 +543,8 @@ class HerinPlugin(
         val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         val dLevel = dLevelAt(now, profile, history, mode, horizonMin)
 
-        // Pre-bolus before a peak of the day (experimental): when due, it takes this turn.
-        preBolusPlan(now, profile, last, history, mode, horizonMin, used = true)?.let { return it }
+        // Pre-bolus before a peak of the day (experimental): an alert for the user, never delivered by itself.
+        preBolusAlert(now, profile, last, history, mode, horizonMin)
 
         val result = HerinCalculator.compute(
             now = now,
@@ -579,7 +580,7 @@ class HerinPlugin(
 
     // ---- Pre-bolus before the peaks of the day (experimental) ----
 
-    /** The peak a pre-bolus plan was made for, with its budget; read by [deliver] to note what was sent. Set by [plan] only. */
+    /** The peak a pre-bolus plan was made for, with its budget; read by [deliver] to mark the bolus as a pre-bolus and note what was sent. Set only while the user's "Injecter" is handled. */
     private class PreSlot(val peak: Long, val budget: Double)
 
     private var preSlot: PreSlot? = null
@@ -591,20 +592,23 @@ class HerinPlugin(
         return result.predictionsAsGv.filter { it.sourceSensor == app.aaps.core.data.model.SourceSensor.IOB_PREDICTION }.map { it.timestamp to it.value }
     }
 
+    /** A pre-bolus that is due now: the peak it is for, the dose (rounded to the pump step), its budget and the glucose. */
+    private class PreCalc(val peak: Long, val units: Double, val budget: Double, val glucose: Double)
+
     /**
-     * The plan of a pre-bolus, or null when none is due now (or it cannot be given now: the regular Hérin calculation then goes on).
-     * Due: switch on, now inside the window of a peak (peak time minus the duration of the insulin, to the peak), glucose fresh and
-     * at least the minimum to deliver, and a dose above the pump step.
+     * The pre-bolus that is due now, or null when none is (switch off, now outside every window, glucose too old or too low,
+     * no recent prediction, nothing left to give).
+     * Due: now inside the window of a peak (peak time minus the duration of the insulin, to the peak), glucose fresh and
+     * at least the minimum to deliver, a recent prediction, and a dose above the pump step.
      */
-    private suspend fun preBolusPlan(
+    private suspend fun preBolusCalc(
         now: Long,
         profile: Profile,
         last: GV,
         history: List<HerinGlucose>,
         mode: HerinMode,
-        horizonMin: Int,
-        used: Boolean
-    ): Plan? {
+        horizonMin: Int
+    ): PreCalc? {
         if (!preferences.get(HerinBooleanKey.PreBolus)) return null
         val todayStart = mealDayStart(now)
         val nextStart = mealDayStart(todayStart + T.hours(26L).msecs())
@@ -624,13 +628,104 @@ class HerinPlugin(
         val units = HerinCalculator.roundNearest(calc.dose, pump.bolusStepSize(calc.dose))
         aapsLogger.debug(LTag.APS, "Herin ${calc.reason} (pic dans $remainingMin min, cible=$target, prédiction=$prediction)")
         if (units <= 0.0) return null
-        if (pump.isSuspended()) {
-            skip("Pompe suspendue")
-            return null
-        }
         lastReason = "[pré-bolus] ${calc.reason}"
-        preSlot = PreSlot(peakT, calc.budget)
-        return Plan(units, last.value, used)
+        return PreCalc(peakT, units, calc.budget, last.value)
+    }
+
+    /** Memory only: no pre-bolus alert before this time (the user chose "ask again in 20 minutes"). */
+    @kotlin.concurrent.Volatile
+    private var preSnoozeUntil = 0L
+    @kotlin.concurrent.Volatile
+    private var preAlertShown = false
+
+    private fun dismissPreAlert() {
+        if (!preAlertShown) return
+        preAlertShown = false
+        notificationManager.dismiss(NotificationId.HERIN_PREBOLUS)
+    }
+
+    /**
+     * The pre-bolus is never delivered by itself: when one is due, an alert shows the dose with two buttons, "Injecter" and
+     * "Redemander dans 20 minutes". One alert at a time, renewed at each cycle (new dose, new text). The regular Hérin dose goes on.
+     */
+    private suspend fun preBolusAlert(now: Long, profile: Profile, last: GV, history: List<HerinGlucose>, mode: HerinMode, horizonMin: Int) {
+        val calc = preBolusCalc(now, profile, last, history, mode, horizonMin)
+        if (calc == null) {
+            dismissPreAlert()
+            return
+        }
+        val runningMode = loop.runningMode()
+        if (!allowsDelivery(runningMode)) {
+            dismissPreAlert()
+            skip("Pré-bolus : mode ${runningMode.name}, pas de délivrance")
+            return
+        }
+        if (activePlugin.activePump.isSuspended()) {
+            dismissPreAlert()
+            skip("Pré-bolus : pompe suspendue")
+            return
+        }
+        if (!HerinPreBolus.alertAllowed(now, preSnoozeUntil)) return
+        val peak = calc.peak
+        val units = calc.units
+        val minutesLeft = ((peak - now) / 60_000L).toInt()
+        notificationManager.post(
+            id = NotificationId.HERIN_PREBOLUS,
+            text = "Pré-bolus Hérin avant le pic (dans $minutesLeft min) : $units U. Injecter (la dose est recalculée à l'injection, jamais plus que $units U) " +
+                "ou redemander dans ${HerinPreBolus.SNOOZE_MIN} minutes.",
+            validMinutes = minutesLeft.coerceIn(1, HerinPreBolus.ALERT_VALID_MIN),
+            actions = listOf(
+                NotificationAction(TextRef.Literal("Injecter")) { onPreAccepted(peak, units) },
+                NotificationAction(TextRef.Literal("Redemander dans ${HerinPreBolus.SNOOZE_MIN} min")) { onPreSnooze() }
+            )
+        )
+        preAlertShown = true
+        skip("Pré-bolus : $units U proposées, en attente de ta décision")
+    }
+
+    private fun onPreSnooze() {
+        preSnoozeUntil = HerinPreBolus.snoozeUntil(dateUtil.now())
+        dismissPreAlert()
+        skip("Pré-bolus reporté de ${HerinPreBolus.SNOOZE_MIN} minutes")
+    }
+
+    /** "Injecter": the dose is calculated again with the data of now and never goes above the one shown. */
+    private fun onPreAccepted(peak: Long, shown: Double) {
+        pluginScope.launch {
+            tickMutex.withLock {
+                val now = dateUtil.now()
+                dismissPreAlert()
+                val last = persistenceLayer.getLastGlucoseValue()
+                val profile = profileFunction.getProfile()
+                when {
+                    last == null || profile == null               -> skip("Pré-bolus : glycémie ou profil absent")
+                    insulinSumBlocked()                           -> skip("Pré-bolus : sécurité somme d'insuline, aucune dose")
+                    !allowsDelivery(loop.runningMode())           -> skip("Pré-bolus : mode changé, pas de délivrance")
+                    activePlugin.activePump.isSuspended()         -> skip("Pré-bolus : pompe suspendue")
+                    else                                          -> {
+                        val mode = HerinMode.fromId(preferences.get(HerinStringKey.DMode))
+                        val history = persistenceLayer
+                            .getBgReadingsDataFromTimeToTime(now - T.days(HerinCalculator.historyDays(mode)).msecs(), now, true)
+                            .map { HerinGlucose(it.timestamp, it.value) }
+                        val horizonMin = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
+                        val calc = preBolusCalc(now, profile, last, history, mode, horizonMin)
+                        if (calc == null || calc.peak != peak) skip("Pré-bolus : plus rien à donner après recalcul")
+                        else {
+                            preSlot = PreSlot(calc.peak, calc.budget)
+                            try {
+                                // A busy pump: the alert comes back at the next cycle.
+                                if (deliver(minOf(calc.units, shown), calc.glucose) == Outcome.BLOCKED) {
+                                    preSnoozeUntil = 0L
+                                    skip("Pré-bolus : pompe occupée, l'alerte reviendra")
+                                }
+                            } finally {
+                                preSlot = null
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun allowsDelivery(mode: RM.Mode) = mode == RM.Mode.CLOSED_LOOP || mode == RM.Mode.OPEN_LOOP
