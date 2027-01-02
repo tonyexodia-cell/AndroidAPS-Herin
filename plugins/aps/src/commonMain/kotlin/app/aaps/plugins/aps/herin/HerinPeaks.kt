@@ -24,8 +24,9 @@ object HerinPeaks {
     const val SMOOTH_SLOTS = 2
     /** Two peaks are at least 2 h 30 apart: three peaks fit in a period of 5 h, and two peaks are never glued together. */
     const val MIN_GAP_SLOTS = 150 / SLOT_MIN
-    /** The dynamic basal may start up to one hour from a peak. */
-    const val WINDOW_MIN = 60
+    /** The dynamic basal may act from one hour before a peak to three hours after it. */
+    const val WINDOW_BEFORE_MIN = 60
+    const val WINDOW_AFTER_MIN = 180
     /** Fewest readings in a slot for its median, and fewest valid slots in the smoothing window. */
     const val MIN_PER_SLOT = 3
     const val MIN_SMOOTH_VALUES = 3
@@ -139,14 +140,17 @@ object HerinPeaks {
         zone: TimeZone
     ): List<Int> = peaks(smooth(curve(history, todayStart, startHour, mode, zone)), count)
 
-    /** True when [now] is within one hour (before or after) of one of the [peakSlots]. */
+    /** True when [now] is from one hour before to three hours after one of the [peakSlots]. */
     fun isNearPeak(now: Long, peakSlots: List<Int>, startHour: Int, zone: TimeZone): Boolean {
         if (peakSlots.isEmpty()) return false
         val minute = dayPosition(now, startHour, zone).second
+        val day = 24 * 60
         return peakSlots.any {
-            val d = abs(minute - it * SLOT_MIN)
-            // The day is a circle for this test: a peak at the end of the day is also close to the start of the next one.
-            minOf(d, 24 * 60 - d) <= WINDOW_MIN
+            // Minutes since the peak, on a circle: a peak at the end of the day also reaches into the start of the next one.
+            var delta = (minute - it * SLOT_MIN) % day
+            if (delta > day / 2) delta -= day
+            if (delta <= -day / 2) delta += day
+            delta in -WINDOW_BEFORE_MIN..WINDOW_AFTER_MIN
         }
     }
 

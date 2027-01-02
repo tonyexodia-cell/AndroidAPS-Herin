@@ -71,17 +71,28 @@ class HerinPeaksTest {
         assertTrue(HerinPeaks.dayPeaks(emptyList(), todayStart, startHour, HerinMode.ALL_DAYS, 3, zone).isEmpty())
     }
 
-    @Test fun nearAPeakWithinOneHour() {
+    @Test fun windowRunsFromOneHourBeforeToThreeHoursAfterAPeak() {
         val peaks = listOf(8, 28)   // 8:00 and 13:00 after the day start of 6:00, that is minutes 120 and 420
-        assertTrue(HerinPeaks.isNearPeak(todayStart + 90 * 60_000L, peaks, startHour, zone))
-        assertTrue(HerinPeaks.isNearPeak(todayStart + 180 * 60_000L, peaks, startHour, zone))
-        assertFalse(HerinPeaks.isNearPeak(todayStart + 240 * 60_000L, peaks, startHour, zone))
-        assertFalse(HerinPeaks.isNearPeak(todayStart + 90 * 60_000L, emptyList(), startHour, zone))
+        fun near(minute: Int, p: List<Int> = peaks) = HerinPeaks.isNearPeak(todayStart + minute * 60_000L, p, startHour, zone)
+        assertTrue(near(60))      // one hour before the first peak
+        assertFalse(near(59))
+        assertTrue(near(120))     // at the peak
+        assertTrue(near(300))     // three hours after
+        assertFalse(near(301))
+        assertTrue(near(360))     // one hour before the second peak
+        assertTrue(near(600))     // three hours after the second peak
+        assertFalse(near(601))
+        assertFalse(near(90, emptyList()))
     }
 
     @Test fun theDayIsACircleForTheWindow() {
-        // A peak at the end of the day (slot 95) is also close to the start of the next day.
-        assertTrue(HerinPeaks.isNearPeak(todayStart + 10 * 60_000L, listOf(95), startHour, zone))
+        // A peak at the end of the day (slot 95, minute 1425) also reaches into the start of the next day, up to 3 h after.
+        fun near(minute: Int) = HerinPeaks.isNearPeak(todayStart + minute * 60_000L, listOf(95), startHour, zone)
+        assertTrue(near(10))
+        assertTrue(near(165))
+        assertFalse(near(166))
+        // And one hour before a peak at the start of the day, the end of the previous day is inside the window.
+        assertTrue(HerinPeaks.isNearPeak(todayStart + 1_400 * 60_000L, listOf(0), startHour, zone))
     }
 
     @Test fun labelCountsFromTheDayStart() {
