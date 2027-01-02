@@ -577,7 +577,11 @@ open class OpenAPSSMBPlugin(
             }
             if (factor > 1.0) {
                 // Hérin: while the factor applies, its own ceiling replaces the one of AAPS if it is higher (never lower).
-                val ceiling = (basalCeilingProvider?.invoke() ?: 0.0).coerceAtMost(hardLimits.maxBasal())
+                val ceilingSetting = basalCeilingProvider?.invoke() ?: 0.0
+                val ceiling = ceilingSetting.coerceAtMost(hardLimits.maxBasal())
+                if (ceilingSetting > ceiling) {
+                    aapsLogger.debug(LTag.APS, "Herin plafond de basale $ceilingSetting U/h ramené à $ceiling U/h (limite de la catégorie d'âge d'AAPS)")
+                }
                 if (ceiling > maxBasal) {
                     maxBasal = ceiling
                     absoluteRate.addReason("Hérin : plafond de la basale dynamique", this)

@@ -221,7 +221,9 @@ Un **budget sur les 60 dernières minutes** : le facteur ne peut s'appliquer que
 
 ### Le plafond de basale pendant le facteur
 
-Réglage : **« Basale dynamique : débit de basal max pendant le facteur »** (visible seulement quand la basale dynamique est activée). Choix : Désactivé, 6, 7, 8, 9 ou 10 U/h. (Les anciennes valeurs de 3 à 5 U/h ont été retirées : elles ne dépassaient pas le plafond d'AAPS et revenaient à désactiver le réglage. Si tu en avais une, le réglage est maintenant sur Désactivé.)
+Réglage : **« Basale dynamique : débit de basal max pendant le facteur »** (visible seulement quand la basale dynamique est activée). Choix : Désactivé, 6 à 16 U/h de 1 en 1, puis 18, 20 ou 25 U/h. (Les anciennes valeurs de 3 à 5 U/h ont été retirées : elles ne dépassaient pas le plafond d'AAPS et revenaient à désactiver le réglage. Si tu en avais une, le réglage est maintenant sur Désactivé.)
+
+**Limite de la catégorie d'âge d'AAPS.** Le plafond réel ne dépasse jamais la limite dure d'AAPS pour ta catégorie (réglage « Âge du patient ») : **enfant 2, adolescent 5, adulte 10, adulte résistant 12, grossesse 25 U/h**. Un réglage de 16 U/h pour un adulte donne donc 10 U/h. Le journal le dit : « plafond de basale … ramené à … (limite de la catégorie d'âge d'AAPS) ». Ne change pas ta catégorie d'âge pour monter ce plafond : elle change aussi d'autres limites de sécurité.
 
 - **Désactivé** (par défaut) : rien ne change. Le plafond est celui d'AAPS.
 - Avec une valeur : **pendant que le facteur est appliqué**, le plafond de basale du SMB devient cette valeur, si elle est plus haute que celui d'AAPS. Il ne baisse jamais le plafond d'AAPS. Dès que le facteur s'arrête, le plafond d'AAPS revient au calcul suivant (5 minutes).
@@ -344,7 +346,7 @@ Un réglage Hérin, **« Pré-bolus avant les pics »**, désactivé par défaut
 | **Hérin : niveau de D** | Manuel / Automatique | Manuel | Un seul mode actif. Automatique : médiane de l'heure de C, 0 % à la cible et 50 % à cible + 3 × ISF (§ 2.2 bis). Sans assez de données : le manuel est utilisé. |
 | **Hérin : niveau de D, plages horaires (mode manuel)** | Champ texte de plages `début-fin:valeur` | `0-24:25` | Hauteur de D dans l'historique, par plage horaire de C (pic d'action, pas injection) : 50 = médiane, 100 = valeurs les plus hautes (plus d'insuline), 0 = les plus basses. Heure sans plage ou texte invalide : 25. Voir § 2.2 bis. D ne peut jamais dépasser la glycémie la plus haute observée. Sans effet sur la cible temp dynamique. 0 ne coupe pas Hérin. |
 | **Basale dynamique** | Interrupteur | Désactivé | Voir le § 3 bis. Le SMB travaille avec une basale multipliée par la durée de l'insuline quand la flèche monte (↗, ↑, ↑↑, ↑↑↑), qu'on est entre 1 h avant et 3 h après un des pics de la journée, et que la glycémie est au moins égale à la glycémie minimale. Limité à 1/durée de l'insuline du temps sur 60 minutes (Humalog : 20 min par heure). La basale du profil doit être la basale minimale nécessaire. |
-| **Basale dynamique : débit de basal max pendant le facteur** | Liste | Désactivé | Plafond de basale (6 à 10 U/h) uniquement pendant que le facteur de la basale dynamique est appliqué. Sans effet si plus bas que le plafond d'AAPS. Voir le § 3 bis. |
+| **Basale dynamique : débit de basal max pendant le facteur** | Liste | Désactivé | Plafond de basale (6 à 25 U/h, borné par la limite de ta catégorie d'âge d'AAPS) uniquement pendant que le facteur de la basale dynamique est appliqué. Sans effet si plus bas que le plafond d'AAPS. Voir le § 3 bis. |
 | **Estimation insuline repas : nombre de repas par jour** | Liste | 3 | Voir le § 3 ter (expérimental). |
 | **Estimation insuline repas : heure de début de journée** | Liste | 6 h | Voir le § 3 ter (expérimental). |
 | **Cible temp dynamique** | Interrupteur | Désactivé | Active ou coupe tout le module du § 3. |

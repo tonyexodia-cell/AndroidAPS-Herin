@@ -135,12 +135,13 @@ class HerinBasalLimiter {
 
 /**
  * Basal ceiling (U/h) used only while the dynamic basal factor applies. "0" = off: the ceiling of AAPS stays. It is a
- * Hérin setting, so it is not recalculated by the simple mode of AAPS. It never lowers the ceiling of AAPS.
+ * Hérin setting, so it is not recalculated by the simple mode of AAPS. It never lowers the ceiling of AAPS, and it never goes above
+ * the hard limit of the age category of AAPS (child 2, teenager 5, adult 10, resistant adult 12, pregnant 25 U/h).
  */
 object HerinBasalCeiling {
 
     const val DEFAULT = "0"
-    val OPTION_IDS = listOf("0", "6", "7", "8", "9", "10")
+    val OPTION_IDS = listOf("0", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "18", "20", "25")
 
     fun value(id: String?): Double = id?.takeIf { it in OPTION_IDS }?.toDoubleOrNull() ?: 0.0
 }
