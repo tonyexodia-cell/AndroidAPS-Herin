@@ -95,8 +95,14 @@ class HerinBasalBoostTest {
         assertEquals(0.0, HerinBasalCeiling.value("0"), 1e-9)
         assertEquals(0.0, HerinBasalCeiling.value("abc"), 1e-9)
         assertEquals(0.0, HerinBasalCeiling.value("99"), 1e-9)
-        assertEquals(3.5, HerinBasalCeiling.value("3.5"), 1e-9)
+        assertEquals(0.0, HerinBasalCeiling.value("11"), 1e-9)
+        // The old values under 6 are gone: they were not above the ceiling of AAPS anyway, and now mean "off".
+        assertEquals(0.0, HerinBasalCeiling.value("3.5"), 1e-9)
+        assertEquals(0.0, HerinBasalCeiling.value("5"), 1e-9)
+        assertEquals(6.0, HerinBasalCeiling.value("6"), 1e-9)
         assertEquals(8.0, HerinBasalCeiling.value("8"), 1e-9)
+        assertEquals(10.0, HerinBasalCeiling.value("10"), 1e-9)
+        assertEquals(listOf("0", "6", "7", "8", "9", "10"), HerinBasalCeiling.OPTION_IDS)
         assertEquals("0", HerinBasalCeiling.DEFAULT)
     }
 

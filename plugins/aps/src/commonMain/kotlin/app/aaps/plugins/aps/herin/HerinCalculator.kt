@@ -140,7 +140,7 @@ class HerinBasalLimiter {
 object HerinBasalCeiling {
 
     const val DEFAULT = "0"
-    val OPTION_IDS = listOf("0", "3", "3.5", "4", "4.5", "5", "6", "7", "8")
+    val OPTION_IDS = listOf("0", "6", "7", "8", "9", "10")
 
     fun value(id: String?): Double = id?.takeIf { it in OPTION_IDS }?.toDoubleOrNull() ?: 0.0
 }
