@@ -115,4 +115,24 @@ class HerinBasalBoostTest {
         assertEquals(false, HerinBasalBoost.dAboveTarget(0.0, -1.0)) // no D (not enough history)
         assertEquals(false, HerinBasalBoost.dAboveTarget(Double.NaN, 140.0))
     }
+
+    @Test fun `outside the window the factor is two thirds and never under one`() {
+        assertEquals(2.0, HerinBasalBoost.outsideWindow(3.0), 1e-9)
+        assertEquals(4.0 / 3.0, HerinBasalBoost.outsideWindow(2.0), 1e-9)
+        assertEquals(2.75 * 2.0 / 3.0, HerinBasalBoost.outsideWindow(2.75), 1e-9)
+        assertEquals(8.0 / 3.0, HerinBasalBoost.outsideWindow(4.0), 1e-9)
+        assertEquals(1.0, HerinBasalBoost.outsideWindow(1.0), 1e-9)
+    }
+
+    @Test fun `full and reduced factor share the same time budget`() {
+        val l = HerinBasalLimiter()
+        // Humalog: 4 runs of 5 minutes per hour in all, whatever the mix of x3 (in the window) and x2 (outside).
+        assertEquals(true, l.allow(now, true, 3.0, 3.0))
+        assertEquals(true, l.allow(now + 5 * min, true, 2.0, 3.0))
+        assertEquals(true, l.allow(now + 10 * min, true, 3.0, 3.0))
+        assertEquals(true, l.allow(now + 15 * min, true, 2.0, 3.0))
+        assertEquals(false, l.allow(now + 20 * min, true, 2.0, 3.0))
+        assertEquals(false, l.allow(now + 25 * min, true, 3.0, 3.0))
+        assertEquals(true, l.allow(now + 60 * min, true, 2.0, 3.0))
+    }
 }

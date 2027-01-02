@@ -179,17 +179,21 @@ class HerinPlugin(
             minBgMgdl = HerinMinBg.mgdl(preferences.get(HerinStringKey.MinBg)),
             horizonMinutes = HerinHorizon.minutes(preferences.get(HerinStringKey.Horizon))
         )
-        // Last condition, checked only when the others hold: now must be within one hour of one of the x highest peaks of the usual day
-        // (x = meals per day). Without peaks (not enough history) there is no factor. The budget is not used when this condition fails.
+        // Last condition, checked only when the others hold: where now is. From one hour before to three hours after one of the x highest
+        // peaks of the usual day (x = meals per day) the full factor applies; anywhere else (and without peaks, not enough history) two
+        // thirds of it. The time budget comes from the full factor in both cases, so the total per hour does not change.
         var k = kRaw
         var peakText = ""
         if (kRaw > 1.0) {
             val startHour = HerinMeal.dayStartHour(preferences.get(HerinStringKey.MealDayStart))
             val peaks = dayPeakSlots(now)
             peakText = " pics=" + peaks.joinToString(",") { HerinPeaks.label(it, startHour) }
-            if (!HerinPeaks.isNearPeak(now, peaks, startHour, TimeZone.currentSystemDefault())) k = 1.0
+            if (!HerinPeaks.isNearPeak(now, peaks, startHour, TimeZone.currentSystemDefault())) {
+                k = HerinBasalBoost.outsideWindow(kRaw)
+                peakText += " hors pic : 2/3 x$k"
+            }
         }
-        val allowed = basalLimiter.allow(now, k > 1.0, k)
+        val allowed = basalLimiter.allow(now, k > 1.0, k, kRaw)
         aapsLogger.debug(LTag.APS, "Herin basale dynamique x$kRaw autorisé=$allowed (flèche=$arrow source=${if (computed != null) "AAPS" else "capteur"} glycémie=${last.value}$peakText)")
         return if (allowed) k else 1.0
     }

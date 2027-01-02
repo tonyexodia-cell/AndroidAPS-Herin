@@ -83,6 +83,9 @@ object HerinBasalBoost {
 
     fun factorOf(horizonMinutes: Int): Double = max(1.0, horizonMinutes / 60.0)
 
+    /** Outside the window of the peaks, with all the other conditions met: two thirds of the factor (Humalog x2), never under 1. */
+    fun outsideWindow(factor: Double): Double = max(1.0, factor * 2.0 / 3.0)
+
     fun factor(
         now: Long,
         glucoseTime: Long,
@@ -106,18 +109,23 @@ object HerinBasalBoost {
  * Time safety of the dynamic basal: a budget over the last 60 minutes. The factor may apply during at most 1/factor of the
  * time (the factor being the duration of the insulin in hours: Humalog 3 h = a third of the time, Actrapid 4 h = a quarter),
  * whatever the way the arrow oscillates. Each run of the SMB (5 minutes) that gets the factor uses 5 minutes of the budget.
+ * The budget is the same for the full factor (in the window of the peaks) and the reduced one (outside): it always comes from the full
+ * factor, so together they never exceed it.
  */
 class HerinBasalLimiter {
 
     private val runs = ArrayDeque<Long>()
 
-    /** [wanted]: the factor would apply now; [factor]: its value. Returns true if the budget allows it. */
-    fun allow(now: Long, wanted: Boolean, factor: Double): Boolean {
+    /**
+     * [wanted]: the factor would apply now; [factor]: its value; [budgetFactor]: the full factor the budget comes from (the value
+     * of [factor] itself when not given). Returns true if the budget allows it.
+     */
+    fun allow(now: Long, wanted: Boolean, factor: Double, budgetFactor: Double = factor): Boolean {
         if (!wanted || !factor.isFinite() || factor <= 1.0) return false
         while (runs.isNotEmpty() && now - runs.first() >= WINDOW_MS) runs.removeFirst()
         // A second call close to the last one (a manual refresh) is the same run: it costs nothing more.
         if (runs.isNotEmpty() && now - runs.last() < SAME_RUN_MS) return true
-        if (runs.size + 1 > maxRuns(factor)) return false
+        if (runs.size + 1 > maxRuns(budgetFactor)) return false
         runs.addLast(now)
         return true
     }

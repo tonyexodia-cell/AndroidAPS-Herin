@@ -177,15 +177,18 @@ Le facteur est la **durée de l'insuline choisie avec « Quel est votre insuline
 
 ### Conditions (toutes à la fois, sinon ×1)
 
+Les conditions 1, 2 et 4 sont obligatoires. La condition 3 (l'heure) ne décide pas de ×1 ou non, elle choisit **le facteur plein ou le facteur réduit**.
+
 1. La flèche de tendance est **une flèche qui monte : ↗, ↑, ↑↑ ou ↑↑↑**, et la glycémie a **moins de 10 minutes**. La flèche est celle **calculée et affichée par AAPS** (à partir de la pente des dernières glycémies), pas celle envoyée par le capteur ou l'application source : certaines sources, comme xDrip en « Web Follow », envoient toujours « à plat ». La flèche du capteur ne sert que si AAPS ne peut pas en calculer une. La flèche à plat et les flèches descendantes donnent ×1. Une montée très rapide ne dispense pas de la condition 3 : hors de la fenêtre autour des pics, le facteur reste à ×1.
 2. La glycémie actuelle est **au moins égale à la glycémie minimale pour livrer**.
-3. **L'heure actuelle est entre 1 h avant et 3 h après un des x pics de la journée habituelle**, où x est le nombre de repas par jour du réglage « Repas par jour ». Comment les pics sont trouvés :
+3. **Où est l'heure actuelle** : **entre 1 h avant et 3 h après un des x pics** de la journée habituelle, le **facteur plein** s'applique (durée de l'insuline). **Partout ailleurs**, le **facteur réduit** s'applique : **2/3 de la durée de l'insuline** (Humalog ×2, Lyumjev/Fiasp ×1,83, Apidra ×1,33, Actrapid ×2,67, jamais moins de ×1). Les x pics sont ceux de la journée habituelle, x étant le nombre de repas par jour du réglage « Repas par jour ». Comment les pics sont trouvés :
    - **La journée** va de l'heure de début de journée (réglage de l'estimation repas) jusqu'au début de la journée suivante, par tranches de 15 minutes.
    - **Pour chaque tranche**, Hérin prend la **médiane** de la glycémie sur les jours passés, avec les mêmes jours que pour D : les 30 derniers jours, le même jour de la semaine sur 8 semaines, ou les deux (moyenne des deux), selon le réglage « calcul de D ». Il faut au moins 3 valeurs dans la tranche.
    - **Lissage** : chaque point de la courbe est remplacé par la moyenne sur 1 h autour de lui (le point et 2 points de chaque côté), pour qu'un petit saut isolé ne soit pas pris pour un pic.
    - **Les x pics** : les x sommets les plus hauts de la courbe lissée, **séparés d'au moins 2 h 30** (deux pics plus proches ne sont pas comptés deux fois). S'il y a moins de x sommets, les tranches les plus hautes les complètent, même si elles sont à peine au-dessus du reste.
    - **Le calcul est fait une fois par jour** (et refait si un réglage change). Les heures des pics sont écrites dans les logs (« pics=… »).
-   - **Sans assez d'historique** pour trouver les pics, le facteur n'est pas appliqué. La condition ne regarde plus D ni la cible.
+   - **Sans assez d'historique** pour trouver les pics, il n'y a pas de fenêtre : seul le facteur réduit s'applique, jamais le facteur plein. La condition ne regarde plus D ni la cible.
+   - Le journal indique « hors pic : 2/3 » quand le facteur réduit s'applique.
 4. L'**IA totale ne dépasse pas l'IA max** (celle d'AAPS ou l'IA max dynamique), et la **sécurité somme d'insuline n'est pas atteinte**. Sinon le facteur n'est pas appliqué (×1) et le budget de l'heure n'est pas entamé. Sans cela, quand l'IA dépasse l'IA max, l'algorithme pose « la basale courante » en temp : ce serait la basale multipliée.
 
 La prédiction du SMB n'est **pas** utilisée : le but est de lui donner de l'amplitude pour corriger **avant** que l'hyperglycémie soit prévue, pas après.
@@ -194,10 +197,10 @@ Dès qu'une condition n'est plus vraie, le facteur redevient ×1 au calcul suiva
 
 ### Les sécurités en un coup d'œil
 
-Le facteur de la basale dynamique n'est appliqué (×1 sinon) que si **toutes** ces conditions sont vraies, et **le budget de l'heure n'est entamé que quand le facteur s'applique réellement** :
+Le facteur de la basale dynamique (plein ou réduit) n'est appliqué (×1 sinon) que si **toutes** ces conditions sont vraies, et **le budget de l'heure n'est entamé que quand le facteur s'applique réellement** :
 
 - une flèche qui monte (↗, ↑, ↑↑, ↑↑↑), et une glycémie de moins de 10 minutes, au moins égale à la glycémie minimale pour livrer ;
-- l'heure actuelle est entre 1 h avant et 3 h après un des x pics de la journée habituelle ;
+- l'heure actuelle ne décide que **du facteur** : plein entre 1 h avant et 3 h après un des x pics de la journée habituelle, réduit (2/3) partout ailleurs ;
 - l'**IA totale ne dépasse pas l'IA max**. C'est l'**IA max SMB dynamique** si son interrupteur est activé et que le mode simple d'AAPS est **désactivé**, sinon l'IA max normale d'AAPS ;
 - la **sécurité somme d'insuline** n'est pas atteinte (période de 2, 3 ou 4 h selon l'âge du patient). Elle ne joue que si son interrupteur est activé ;
 - le **budget de l'heure** n'est pas épuisé (voir plus bas) ;
@@ -215,6 +218,7 @@ Un **budget sur les 60 dernières minutes** : le facteur ne peut s'appliquer que
 | Umuline Rapide, Actrapid | 4 h | 1/4 | 15 min |
 
 - Chaque calcul du SMB (toutes les 5 minutes) qui reçoit le facteur consomme 5 minutes du budget.
+- **Le budget est le même pour le facteur plein et le facteur réduit** et vient toujours du facteur plein : un mélange de ×3 (dans la fenêtre) et de ×2 (hors fenêtre) ne dépasse jamais 20 minutes par heure avec Humalog.
 - Quand le budget de l'heure est épuisé, le facteur est refusé (×1) jusqu'à ce que des minutes sortent de la fenêtre.
 - Avec Humalog : 20 minutes d'affilée au maximum, puis le facteur ne revient pas avant que la première minute utilisée ait plus d'une heure. Une flèche qui oscille ne permet pas de dépasser les 20 minutes par heure.
 - Le compteur est gardé en mémoire : il repart à zéro si AAPS redémarre.
@@ -345,7 +349,7 @@ Un réglage Hérin, **« Pré-bolus avant les pics »**, désactivé par défaut
 | **Quel est votre insuline (C)** | Apidra : +2 h ; Lyumjev, Fiasp : +2 h 45 ; NovoRapid, Humalog, Aspart : +3 h ; Umuline Rapide, Actrapid : +4 h | +3 h | L'heure C où Hérin regarde l'historique : pour D **et** pour la recherche d'hypos. Elle donne aussi la durée de la cible temp dynamique. |
 | **Hérin : niveau de D** | Manuel / Automatique | Manuel | Un seul mode actif. Automatique : médiane de l'heure de C, 0 % à la cible et 50 % à cible + 3 × ISF (§ 2.2 bis). Sans assez de données : le manuel est utilisé. |
 | **Hérin : niveau de D, plages horaires (mode manuel)** | Champ texte de plages `début-fin:valeur` | `0-24:25` | Hauteur de D dans l'historique, par plage horaire de C (pic d'action, pas injection) : 50 = médiane, 100 = valeurs les plus hautes (plus d'insuline), 0 = les plus basses. Heure sans plage ou texte invalide : 25. Voir § 2.2 bis. D ne peut jamais dépasser la glycémie la plus haute observée. Sans effet sur la cible temp dynamique. 0 ne coupe pas Hérin. |
-| **Basale dynamique** | Interrupteur | Désactivé | Voir le § 3 bis. Le SMB travaille avec une basale multipliée par la durée de l'insuline quand la flèche monte (↗, ↑, ↑↑, ↑↑↑), qu'on est entre 1 h avant et 3 h après un des pics de la journée, et que la glycémie est au moins égale à la glycémie minimale. Limité à 1/durée de l'insuline du temps sur 60 minutes (Humalog : 20 min par heure). La basale du profil doit être la basale minimale nécessaire. |
+| **Basale dynamique** | Interrupteur | Désactivé | Voir le § 3 bis. Le SMB travaille avec une basale multipliée par la durée de l'insuline quand la flèche monte (↗, ↑, ↑↑, ↑↑↑), et, selon l'heure, le facteur plein (entre 1 h avant et 3 h après un des pics de la journée) ou les 2/3 du facteur (ailleurs), et que la glycémie est au moins égale à la glycémie minimale. Limité à 1/durée de l'insuline du temps sur 60 minutes (Humalog : 20 min par heure). La basale du profil doit être la basale minimale nécessaire. |
 | **Basale dynamique : débit de basal max pendant le facteur** | Liste | Désactivé | Plafond de basale (6 à 25 U/h, borné par la limite de ta catégorie d'âge d'AAPS) uniquement pendant que le facteur de la basale dynamique est appliqué. Sans effet si plus bas que le plafond d'AAPS. Voir le § 3 bis. |
 | **Estimation insuline repas : nombre de repas par jour** | Liste | 3 | Voir le § 3 ter (expérimental). |
 | **Estimation insuline repas : heure de début de journée** | Liste | 6 h | Voir le § 3 ter (expérimental). |
